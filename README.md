@@ -2,6 +2,11 @@
 
 跨平台 SSH 与文件传输工作台。UI 用 [NSH](https://nsh.dev) + TSX，SSH / SFTP / 存储 / 加密用 Rust `nshm`（`ferry-native`）。设计文档见 [docs/design.md](docs/design.md)。
 
+## 下载
+
+- **macOS arm64 v0.1.0**：[Ferry-0.1.0-macos-arm64.zip](https://github.com/TengYangTuoHai/ferry/releases/download/v0.1.0/Ferry-0.1.0-macos-arm64.zip)
+  - 当前为 ad-hoc 签名、未公证；首次打开请右键 `Ferry.app` → 打开，或到“系统设置 → 隐私与安全性”允许。
+
 ## 当前进度（Phase 0）
 
 已跑通的可运行片段：
