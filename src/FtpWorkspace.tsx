@@ -1,5 +1,6 @@
 import { computed, effect, safeArea, signal, Storage, Text, View, windowSize } from "nsh";
 import { Button, Dialog, Editor } from "nsh/base";
+import { titleBar } from "nsh/desktop";
 import { Ferry } from "ferry-native";
 import type { FileStat, FileText, Host } from "./model";
 import { encodingLabel, errorText, formatSize, languageFor, lineEndingLabel } from "./model";
@@ -156,13 +157,14 @@ export function FtpWorkspace(props: { host: Host; onBack: () => void }) {
     <View style={{ flex: 1, flexDirection: "column", backgroundColor: colors.bg, paddingBottom: safeArea().bottom }}>
       {/* Header */}
       <View
+        desktop={{ windowDrag: true }}
         style={{
           minHeight: 48,
           flexDirection: "row",
           flexWrap: "wrap",
           alignItems: "center",
-          paddingLeft: 10,
-          paddingRight: 12,
+          paddingLeft: Math.max(10, titleBar().left + 8),
+          paddingRight: Math.max(12, titleBar().right + 8),
           paddingTop: safeArea().top + 6,
           paddingBottom: 6,
           gap: 6,

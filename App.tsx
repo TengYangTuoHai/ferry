@@ -1,6 +1,6 @@
 import { cleanup, computed, effect, mount, platform, safeArea, signal, Text, View, Scroll, windowSize } from "nsh";
 import { Button, Input } from "nsh/base";
-import { Window } from "nsh/desktop";
+import { Window, titleBar } from "nsh/desktop";
 import { Ferry } from "ferry-native";
 import type { Host } from "./src/model";
 import { errorText, makeLocalHost } from "./src/model";
@@ -192,13 +192,14 @@ function HostListScreen() {
         <View style={{ ...pageStyle, flexDirection: "column", paddingBottom: safeArea().bottom }}>
           {/* Top bar */}
           <View
+            desktop={{ windowDrag: true }}
             style={{
               minHeight: 56,
               flexDirection: "row",
               flexWrap: "wrap",
               alignItems: "center",
-              paddingLeft: compact() ? 12 : 20,
-              paddingRight: compact() ? 12 : 20,
+              paddingLeft: Math.max(compact() ? 12 : 20, titleBar().left + 8),
+              paddingRight: Math.max(compact() ? 12 : 20, titleBar().right + 8),
               paddingTop: safeArea().top + 8,
               paddingBottom: 8,
               gap: 8,
@@ -697,6 +698,7 @@ export function App() {
     <Window
       id="main"
       title="Ferry"
+      titleBar={{ style: "hidden", height: 56 }}
       defaultSize={{ width: 1280, height: 800 }}
       minSize={{ width: 960, height: 600 }}
     >
