@@ -1,0 +1,16 @@
+Host test-import-alpha
+  HostName 127.0.0.1
+  User importuser
+  Port 2222
+  IdentityFile ~/.ssh/id_ed25519
+  LocalForward 18081 localhost:80
+
+Host test-import-jump
+  HostName 127.0.0.1
+  User jumpuser
+  Port 2223
+
+Host test-import-via
+  HostName 10.0.0.6
+  User viauser
+  ProxyJump test-import-jump

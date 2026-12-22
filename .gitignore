@@ -1,0 +1,5 @@
+.nsh/
+target/
+dist/
+*.ferryvault
+.DS_Store

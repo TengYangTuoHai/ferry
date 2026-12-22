@@ -1,0 +1,11 @@
+{
+  "name": "Ferry",
+  "id": "com.zh.ferry",
+  "version": "0.1.0",
+  "build": 1,
+  "dependencies": {
+    "ferry-native": {
+      "path": "ext/ferry-native"
+    }
+  }
+}
