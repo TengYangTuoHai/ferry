@@ -14,8 +14,8 @@ cd "$(dirname "$0")/.."
 TARGET="${1:-macos}"
 OUT="${FERRY_OUT:-dist/$TARGET}"
 APP_ID="${FERRY_APP_ID:-com.zh.ferry}"
-VERSION="${FERRY_VERSION:-0.1.0}"
-BUILD="${FERRY_BUILD:-1}"
+VERSION="${FERRY_VERSION:-0.2.0}"
+BUILD="${FERRY_BUILD:-2}"
 
 ARGS=(package --target "$TARGET" -o "$OUT" --name Ferry --id "$APP_ID" --app-version "$VERSION" --build "$BUILD")
 
