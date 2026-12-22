@@ -6,7 +6,7 @@ use std::sync::{Arc, OnceLock};
 
 use russh_sftp::client::SftpSession;
 use tokio::sync::Mutex as AsyncMutex;
-use russh_sftp::protocol::OpenFlags;
+use russh_sftp::protocol::{FileAttributes, OpenFlags};
 use serde::Serialize;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use uuid::Uuid;
@@ -312,17 +312,26 @@ pub async fn write(
             let _ = sftp.remove_file(tmp.as_str()).await;
             return Err(format!("写入临时文件失败: {e}"));
         }
-        let _ = file.flush().await;
-        let _ = file.shutdown().await;
+        if let Err(e) = file.flush().await {
+            let _ = sftp.remove_file(tmp.as_str()).await;
+            return Err(format!("写入临时文件失败: {e}"));
+        }
+        if let Err(e) = file.shutdown().await {
+            let _ = sftp.remove_file(tmp.as_str()).await;
+            return Err(format!("关闭临时文件失败: {e}"));
+        }
         drop(file);
 
-        if let Err(first) = sftp.rename(tmp.as_str(), path.as_str()).await {
-            // Some servers refuse to rename over an existing file.
-            let _ = sftp.remove_file(path.as_str()).await;
-            if let Err(second) = sftp.rename(tmp.as_str(), path.as_str()).await {
-                let _ = sftp.remove_file(tmp.as_str()).await;
-                return Err(format!("替换远端文件失败: {first} / {second}"));
+        if let Some(meta) = &current {
+            if let Some(mode) = meta.permissions {
+                let mut attrs = FileAttributes::empty();
+                attrs.permissions = Some(mode);
+                let _ = sftp.set_metadata(tmp.as_str(), attrs).await;
             }
+        }
+        if let Err(e) = replace_remote(sftp.as_ref(), &tmp, &path).await {
+            let _ = sftp.remove_file(tmp.as_str()).await;
+            return Err(format!("替换远端文件失败: {e}"));
         }
 
         let meta = sftp
@@ -372,21 +381,52 @@ pub async fn delete(host_id: String, path: String) -> Result<(), String> {
 /// Renames / moves a remote entry, replacing an existing target.
 pub async fn rename(host_id: String, from: String, to: String) -> Result<(), String> {
     run_sftp(host_id, move |sftp| async move {
-        if sftp.rename(from.as_str(), to.as_str()).await.is_ok() {
-            return Ok(());
-        }
-        if let Ok(meta) = sftp.metadata(to.as_str()).await {
-            if meta.is_dir() {
-                let _ = sftp.remove_dir(to.as_str()).await;
-            } else {
-                let _ = sftp.remove_file(to.as_str()).await;
-            }
-        }
-        sftp.rename(from.as_str(), to.as_str())
+        replace_remote(&sftp, &from, &to)
             .await
             .map_err(|e| format!("重命名失败: {e}"))
     })
     .await
+}
+
+/// Replaces `target` with `temp` without deleting the old target first. If the
+/// server refuses to rename over an existing file, the old file is renamed to
+/// a backup, the new file is moved in, and the backup is removed only after the
+/// replacement succeeds (or restored on failure).
+pub(crate) async fn replace_remote(
+    sftp: &SftpSession,
+    temp: &str,
+    target: &str,
+) -> Result<(), String> {
+    match sftp.rename(temp, target).await {
+        Ok(()) => return Ok(()),
+        Err(first) => {
+            let meta = match sftp.metadata(target).await {
+                Ok(meta) => meta,
+                Err(_) => return Err(first.to_string()),
+            };
+            if meta.is_dir() {
+                return Err("目标是目录，无法覆盖".to_owned());
+            }
+            let backup = format!(
+                "{}.ferry-bak-{}",
+                target.trim_end_matches('/'),
+                Uuid::new_v4().simple()
+            );
+            sftp.rename(target, backup.as_str())
+                .await
+                .map_err(|e| format!("{first} / 备份原文件失败: {e}"))?;
+            match sftp.rename(temp, target).await {
+                Ok(()) => {
+                    let _ = sftp.remove_file(backup.as_str()).await;
+                    Ok(())
+                }
+                Err(second) => {
+                    let _ = sftp.rename(backup.as_str(), target).await;
+                    Err(format!("{first} / {second}"))
+                }
+            }
+        }
+    }
 }
 
 /// Changes a remote entry's permission bits (octal mode, e.g. 0o644).

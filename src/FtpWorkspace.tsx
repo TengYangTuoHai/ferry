@@ -30,13 +30,18 @@ export function FtpWorkspace(props: { host: Host; onBack: () => void }) {
   const editorLineEnding = signal("lf");
   const encodingOpen = signal(false);
   const conflict = signal<{ size: number | null; mtime: number | null } | null>(null);
-  const discardPath = signal<string | null>(null);
+  const discard = signal<
+    null | { kind: "close" } | { kind: "back" } | { kind: "open"; path: string }
+  >(null);
+  let openSeq = 0;
 
   const doOpen = async (p: string) => {
+    const seq = ++openSeq;
     editorError.set("");
     editorMessage.set("");
     try {
       const raw = await Ferry.ftpRead(host.id, p);
+      if (seq !== openSeq) return;
       const file = JSON.parse(raw) as FileText;
       editorPath.set(file.path);
       editorContent.set(file.content);
@@ -48,17 +53,19 @@ export function FtpWorkspace(props: { host: Host; onBack: () => void }) {
       editorLineEnding.set(file.lineEnding ?? "lf");
       editorDirty.set(false);
     } catch (e) {
-      editorError.set(errorText(e));
+      if (seq === openSeq) editorError.set(errorText(e));
     }
   };
 
   const openFile = (full: string) => {
     if (compact()) mobileFiles.set(false);
-    if (editorDirty() && editorPath() !== full) {
-      discardPath.set(full);
+    // Clicking the open file just activates the editor; it must not reload
+    // and silently discard unsaved edits.
+    if (editorPath() === full) return;
+    if (editorDirty()) {
+      discard.set({ kind: "open", path: full });
       return;
     }
-    if (editorPath() === full && !editorDirty()) return;
     void doOpen(full);
   };
 
@@ -104,13 +111,43 @@ export function FtpWorkspace(props: { host: Host; onBack: () => void }) {
     }
   };
 
-  const closeEditor = () => {
+  const forceCloseEditor = () => {
     editorPath.set(null);
     editorContent.set("");
     editorOrig.set("");
     editorDirty.set(false);
     editorMessage.set("");
     editorError.set("");
+  };
+
+  const closeEditor = () => {
+    if (editorDirty()) {
+      discard.set({ kind: "close" });
+    } else {
+      forceCloseEditor();
+    }
+  };
+
+  const back = () => {
+    if (editorDirty()) {
+      discard.set({ kind: "back" });
+    } else {
+      props.onBack();
+    }
+  };
+
+  const discardAndDo = () => {
+    const pending = discard();
+    discard.set(null);
+    if (!pending) return;
+    if (pending.kind === "open") {
+      void doOpen(pending.path);
+    } else if (pending.kind === "back") {
+      forceCloseEditor();
+      props.onBack();
+    } else {
+      forceCloseEditor();
+    }
   };
 
   const handleRenamed = (from: string, to: string) => {
@@ -127,7 +164,7 @@ export function FtpWorkspace(props: { host: Host; onBack: () => void }) {
     const current = editorPath();
     if (!current) return;
     if (current === path || current.startsWith(path + "/")) {
-      closeEditor();
+      forceCloseEditor();
     }
   };
 
@@ -173,7 +210,7 @@ export function FtpWorkspace(props: { host: Host; onBack: () => void }) {
           borderBottomColor: colors.border,
         }}
       >
-        <Button testID="ftp-back" onPress={props.onBack} style={{ ...secondaryButtonStyle, height: 30, marginRight: 12 }}>
+        <Button testID="ftp-back" onPress={back} style={{ ...secondaryButtonStyle, height: 30, marginRight: 12 }}>
           <Text style={{ color: colors.text, fontSize: 12 }}>← 主机</Text>
         </Button>
         <View style={{ flexDirection: "column", flex: 1 }}>
@@ -372,11 +409,11 @@ export function FtpWorkspace(props: { host: Host; onBack: () => void }) {
       </If>
 
       {/* Discard */}
-      <If when={discardPath()}>
+      <If when={discard()}>
         <Dialog
           open={true}
           onOpenChange={(e) => {
-            if (!e.open) discardPath.set(null);
+            if (!e.open) discard.set(null);
           }}
           style={{ width: 400, margin: "auto", backgroundColor: colors.panel, borderWidth: 1, borderColor: colors.border, borderRadius: 12, padding: 20 }}
           backdropStyle={{ backgroundColor: "rgba(0, 0, 0, 0.58)" }}
@@ -384,18 +421,19 @@ export function FtpWorkspace(props: { host: Host; onBack: () => void }) {
           <View style={{ flexDirection: "column" }}>
             <Text style={{ color: colors.text, fontSize: 15, fontWeight: "bold", marginBottom: 8 }}>有未保存的修改</Text>
             <Text style={{ color: colors.muted, fontSize: 12, marginBottom: 14 }}>
-              当前文件尚未保存，继续将打开另一个文件并丢弃这些修改。
+              {discard()?.kind === "open"
+                ? "当前文件尚未保存，继续将打开另一个文件并丢弃这些修改。"
+                : discard()?.kind === "back"
+                  ? "当前文件尚未保存，返回主机列表会关闭编辑器并丢弃这些修改。"
+                  : "当前文件尚未保存，关闭编辑器会丢弃这些修改。"}
             </Text>
             <View style={{ flexDirection: "row", gap: 8, justifyContent: "flex-end" }}>
-              <Button onPress={() => discardPath.set(null)} style={secondaryButtonStyle}>
+              <Button testID="ftp-discard-cancel" onPress={() => discard.set(null)} style={secondaryButtonStyle}>
                 <Text style={{ color: colors.text, fontSize: 12 }}>取消</Text>
               </Button>
               <Button
-                onPress={() => {
-                  const p = discardPath();
-                  discardPath.set(null);
-                  if (p) void doOpen(p);
-                }}
+                testID="ftp-discard-confirm"
+                onPress={discardAndDo}
                 style={{ ...dangerButtonStyle, backgroundColor: "#4a2027" }}
               >
                 <Text style={{ color: "#fff", fontSize: 12 }}>放弃修改</Text>

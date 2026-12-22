@@ -76,6 +76,11 @@ export function TerminalSessionView(props: {
 
   const connect = async (trust: string) => {
     const seq = ++connectSeq;
+    // Drop any previous live session so its PTY/SSH channel and callbacks
+    // cannot keep writing into the new connection's terminal.
+    const previous = session;
+    session = null;
+    if (previous) previous.close();
     setConn("connecting", "");
     keyPrompt.set(null);
     try {
@@ -90,18 +95,19 @@ export function TerminalSessionView(props: {
       }
       session = s;
       setConn("connected", "");
-      s.onData((chunk) => writeTerm(chunk));
+      s.onData((chunk) => {
+        if (seq !== connectSeq) return;
+        writeTerm(chunk);
+      });
       s.onCwd((dir) => {
-        if (dir) {
-          cwd.set(dir);
-          report({ cwd: dir });
-        }
+        if (seq !== connectSeq || !dir) return;
+        cwd.set(dir);
+        report({ cwd: dir });
       });
       s.onTitle((title) => {
-        if (title) {
-          sessionTitle.set(title);
-          report({ title });
-        }
+        if (seq !== connectSeq || !title) return;
+        sessionTitle.set(title);
+        report({ title });
       });
       s.onExit((raw) => {
         if (seq !== connectSeq) return;

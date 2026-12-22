@@ -303,6 +303,19 @@ fn load_config(conn: &Connection) -> Result<SyncConfig, String> {
     let cursors = get_config(conn, "cursors")
         .and_then(|s| serde_json::from_str::<HashMap<String, u64>>(&s).ok())
         .unwrap_or_default();
+    // Seed the clock from previously seen stamps so a clock rollback or a
+    // restart cannot produce HLCs that are older than what was already
+    // pushed or applied (which would make new edits invisible to sync).
+    observe_hlc(&last_push_hlc);
+    for table in ["hosts", "port_forwards", "known_hosts"] {
+        if let Ok(Some(max)) = conn.query_row(
+            &format!("SELECT MAX(hlc) FROM {table}"),
+            [],
+            |r| r.get::<_, Option<String>>(0),
+        ) {
+            observe_hlc(&max);
+        }
+    }
     Ok(SyncConfig {
         url,
         username,
@@ -371,12 +384,22 @@ fn export_payload(conn: &Connection, since: &str) -> Result<SegmentPayload, Stri
             let password = if deleted {
                 None
             } else {
-                row.9.as_deref().map(crypto::open).transpose().ok().flatten()
+                match row.9.as_deref() {
+                    Some(blob) => Some(crypto::open(blob).map_err(|e| {
+                        format!("无法解密主机 {} 的密码，已中止同步以保护凭据：{e}", row.0)
+                    })?),
+                    None => None,
+                }
             };
             let passphrase = if deleted {
                 None
             } else {
-                row.10.as_deref().map(crypto::open).transpose().ok().flatten()
+                match row.10.as_deref() {
+                    Some(blob) => Some(crypto::open(blob).map_err(|e| {
+                        format!("无法解密主机 {} 的私钥口令，已中止同步以保护凭据：{e}", row.0)
+                    })?),
+                    None => None,
+                }
             };
             hosts.push(SyncHost {
                 id: row.0,
@@ -913,4 +936,20 @@ pub fn sync_now() -> Result<String, String> {
         "warnings": errors,
     });
     Ok(summary.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hlc_is_monotonic_and_tracks_seen_stamps() {
+        let a = next_hlc();
+        let b = next_hlc();
+        assert!(b > a, "{b} should sort after {a}");
+        let seen = format!("{:013}-0007", now_millis() + 5000);
+        observe_hlc(&seen);
+        let next = next_hlc();
+        assert!(next > seen, "{next} should sort after observed {seen}");
+    }
 }

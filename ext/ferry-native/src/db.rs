@@ -589,8 +589,8 @@ pub fn host_key_check(
             "once" => Ok(()),
             "update" => {
                 conn.execute(
-                    "UPDATE known_hosts SET key_type = ?3, public_key = ?4, fingerprint = ?5, updated_at = ?6 WHERE host = ?1 AND port = ?2",
-                    params![host, port as i64, key_type, public_key, fingerprint, now()],
+                    "UPDATE known_hosts SET key_type = ?3, public_key = ?4, fingerprint = ?5, updated_at = ?6, hlc = ?7 WHERE host = ?1 AND port = ?2",
+                    params![host, port as i64, key_type, public_key, fingerprint, now(), crate::sync::next_hlc()],
                 )
                 .map_err(|e| format!("更新 known_hosts 失败: {e}"))?;
                 Ok(())
@@ -911,6 +911,53 @@ pub fn restore_known_host(
     Ok(true)
 }
 
+/// A trusted host key as shown in the host-key manager.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KnownHostView {
+    pub host: String,
+    pub port: u16,
+    pub key_type: String,
+    pub public_key: String,
+    pub fingerprint: String,
+    pub updated_at: i64,
+}
+
+pub fn list_known_hosts(conn: &Connection) -> Result<Vec<KnownHostView>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT host, port, key_type, public_key, fingerprint, updated_at
+             FROM known_hosts ORDER BY lower(host) ASC, port ASC",
+        )
+        .map_err(|e| format!("读取 known_hosts 失败: {e}"))?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok(KnownHostView {
+                host: row.get(0)?,
+                port: row.get(1)?,
+                key_type: row.get(2)?,
+                public_key: row.get(3)?,
+                fingerprint: row.get(4)?,
+                updated_at: row.get(5)?,
+            })
+        })
+        .map_err(|e| format!("读取 known_hosts 失败: {e}"))?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row.map_err(|e| format!("读取 known_hosts 失败: {e}"))?);
+    }
+    Ok(out)
+}
+
+pub fn delete_known_host(conn: &Connection, host: &str, port: u16) -> Result<(), String> {
+    conn.execute(
+        "DELETE FROM known_hosts WHERE host = ?1 AND port = ?2",
+        params![host, port as i64],
+    )
+    .map_err(|e| format!("删除 known_hosts 失败: {e}"))?;
+    Ok(())
+}
+
 /// Imports a known_hosts entry; keeps an existing entry for the same host/port.
 pub fn import_known_host(
     conn: &Connection,
@@ -937,4 +984,157 @@ pub fn import_known_host(
     )
     .map_err(|e| format!("导入 known_hosts 失败: {e}"))?;
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn memory_db() -> Connection {
+        let conn = Connection::open_in_memory().expect("in-memory db");
+        conn.execute_batch(SCHEMA).expect("schema");
+        conn
+    }
+
+    #[test]
+    fn host_key_tofu_change_and_manager() {
+        let conn = memory_db();
+        db_host_key(&conn, "example.test", 22, "ssh-ed25519", "AAAA", "SHA256:one", "strict")
+            .expect("first contact records the key");
+        // Same key is accepted again.
+        db_host_key(&conn, "example.test", 22, "ssh-ed25519", "AAAA", "SHA256:one", "strict")
+            .expect("same key accepted");
+
+        let listed = list_known_hosts(&conn).expect("list");
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].fingerprint, "SHA256:one");
+
+        // A changed key is refused unless the caller opts in.
+        let err = db_host_key(&conn, "example.test", 22, "ssh-ed25519", "BBBB", "SHA256:two", "strict")
+            .expect_err("mismatch must block");
+        assert!(err.starts_with("HOST_KEY_CHANGED:"));
+        assert!(err.contains("SHA256:one"));
+        assert!(err.contains("SHA256:two"));
+
+        db_host_key(&conn, "example.test", 22, "ssh-ed25519", "BBBB", "SHA256:two", "update")
+            .expect("explicit update");
+        assert_eq!(list_known_hosts(&conn).unwrap()[0].fingerprint, "SHA256:two");
+
+        delete_known_host(&conn, "example.test", 22).expect("delete");
+        assert!(list_known_hosts(&conn).unwrap().is_empty());
+        // After deletion the next connection trusts the presented key again.
+        db_host_key(&conn, "example.test", 22, "ssh-ed25519", "CCCC", "SHA256:three", "strict")
+            .expect("fresh TOFU after delete");
+        assert_eq!(list_known_hosts(&conn).unwrap()[0].fingerprint, "SHA256:three");
+    }
+
+    fn db_host_key(
+        conn: &Connection,
+        host: &str,
+        port: u16,
+        key_type: &str,
+        public_key: &str,
+        fingerprint: &str,
+        trust: &str,
+    ) -> Result<(), String> {
+        host_key_check(conn, host, port, key_type, public_key, fingerprint, trust)
+    }
+
+    #[test]
+    fn host_crud_filters_and_settings() {
+        let conn = memory_db();
+        let input = HostInput {
+            id: None,
+            name: "Box".to_owned(),
+            host: "127.0.0.1".to_owned(),
+            port: Some(2222),
+            username: "tester".to_owned(),
+            protocol: Some("ssh".to_owned()),
+            auth_method: "password".to_owned(),
+            password: None,
+            key_path: None,
+            passphrase: None,
+            jump_ids: None,
+            group: Some("Prod".to_owned()),
+            tags: Some(vec!["web".to_owned(), "web".to_owned(), " db ".to_owned()]),
+            favorite: Some(true),
+        };
+        let saved = save_host(&conn, input).expect("save");
+        assert_eq!(saved.name, "Box");
+        assert_eq!(saved.group, "Prod");
+        assert_eq!(saved.tags, vec!["web".to_owned(), "db".to_owned()]);
+        assert!(saved.favorite);
+        assert!(!saved.has_password);
+
+        let listed = list_hosts(&conn).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, saved.id);
+
+        set_host_favorite(&conn, &saved.id, false).unwrap();
+        assert!(!list_hosts(&conn).unwrap()[0].favorite);
+
+        touch_host(&conn, &saved.id).unwrap();
+        assert!(list_hosts(&conn).unwrap()[0].last_used_at.is_some());
+
+        delete_host(&conn, &saved.id).unwrap();
+        assert!(list_hosts(&conn).unwrap().is_empty());
+        assert!(get_host_secret(&conn, &saved.id).is_ok(), "tombstone keeps credentials for sync");
+
+        set_setting(&conn, "ftps_ca_file", "/tmp/ca.pem").unwrap();
+        assert_eq!(
+            get_setting(&conn, "ftps_ca_file").unwrap().as_deref(),
+            Some("/tmp/ca.pem")
+        );
+        set_setting(&conn, "ftps_ca_file", "/tmp/other.pem").unwrap();
+        assert_eq!(
+            get_setting(&conn, "ftps_ca_file").unwrap().as_deref(),
+            Some("/tmp/other.pem")
+        );
+    }
+
+    #[test]
+    fn port_forward_validation() {
+        let conn = memory_db();
+        let base = PortForwardInput {
+            id: None,
+            host_id: "h1".to_owned(),
+            kind: "local".to_owned(),
+            bind_host: None,
+            bind_port: 8080,
+            target_host: Some("localhost".to_owned()),
+            target_port: Some(80),
+            auto_start: Some(true),
+        };
+        let saved = save_port_forward(&conn, base).expect("save forward");
+        assert_eq!(saved.bind_host, "127.0.0.1");
+        assert!(saved.auto_start);
+        assert_eq!(list_port_forwards(&conn, "h1").unwrap().len(), 1);
+
+        let bad_kind = PortForwardInput {
+            id: None,
+            host_id: "h1".to_owned(),
+            kind: "bogus".to_owned(),
+            bind_host: None,
+            bind_port: 8080,
+            target_host: None,
+            target_port: None,
+            auto_start: None,
+        };
+        assert!(save_port_forward(&conn, bad_kind).is_err());
+
+        let missing_target = PortForwardInput {
+            id: None,
+            host_id: "h1".to_owned(),
+            kind: "remote".to_owned(),
+            bind_host: None,
+            bind_port: 8080,
+            target_host: Some(" ".to_owned()),
+            target_port: Some(80),
+            auto_start: None,
+        };
+        assert!(save_port_forward(&conn, missing_target).is_err());
+
+        delete_port_forward(&conn, &saved.id).unwrap();
+        assert!(list_port_forwards(&conn, "h1").unwrap().is_empty());
+    }
 }

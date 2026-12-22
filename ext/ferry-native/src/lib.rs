@@ -58,6 +58,54 @@ impl Ferry {
         .map_err(|e| format!("后台任务失败: {e}"))?
     }
 
+    /// Lists trusted host keys (`known_hosts`) as JSON, including fingerprints.
+    pub async fn list_known_hosts() -> Result<String, String> {
+        blocking(move || {
+            let conn = db::open_db()?;
+            let list = db::list_known_hosts(&conn)?;
+            serde_json::to_string(&list).map_err(|e| e.to_string())
+        })
+        .await
+        .map_err(|e| format!("后台任务失败: {e}"))?
+    }
+
+    /// Removes a trusted host key so the next connection performs TOFU again.
+    pub async fn delete_known_host(host: String, port: f64) -> Result<(), String> {
+        let port = port.max(0.0).min(65535.0) as u16;
+        blocking(move || {
+            let conn = db::open_db()?;
+            db::delete_known_host(&conn, &host, port)
+        })
+        .await
+        .map_err(|e| format!("后台任务失败: {e}"))?
+    }
+
+    /// Reads the current `app_settings` value for `key`, or an empty string.
+    pub async fn get_setting(key: String) -> Result<String, String> {
+        blocking(move || {
+            let conn = db::open_db()?;
+            Ok::<_, String>(db::get_setting(&conn, &key)?.unwrap_or_default())
+        })
+        .await
+        .map_err(|e| format!("后台任务失败: {e}"))?
+    }
+
+    /// Stores an `app_settings` value (empty removes it).
+    pub async fn set_setting(key: String, value: String) -> Result<(), String> {
+        blocking(move || {
+            let conn = db::open_db()?;
+            if value.is_empty() {
+                conn.execute("DELETE FROM app_settings WHERE key = ?1", [&key])
+                    .map_err(|e| format!("删除设置失败: {e}"))?;
+                Ok(())
+            } else {
+                db::set_setting(&conn, &key, &value)
+            }
+        })
+        .await
+        .map_err(|e| format!("后台任务失败: {e}"))?
+    }
+
     /// Creates or updates a host from a JSON payload and returns the saved view.
     pub async fn save_host(host_json: String) -> Result<String, String> {
         blocking(move || {

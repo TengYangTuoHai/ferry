@@ -280,18 +280,18 @@ fn read_payload(
                     continue;
                 }
             }
-            let password = row
-                .9
-                .as_deref()
-                .map(crypto::open)
-                .transpose()
-                .unwrap_or(None);
-            let passphrase = row
-                .10
-                .as_deref()
-                .map(crypto::open)
-                .transpose()
-                .unwrap_or(None);
+            let password = match row.9.as_deref() {
+                Some(blob) => Some(crypto::open(blob).map_err(|e| {
+                    format!("无法解密主机 {} 的密码，已中止导出以保护凭据：{e}", row.0)
+                })?),
+                None => None,
+            };
+            let passphrase = match row.10.as_deref() {
+                Some(blob) => Some(crypto::open(blob).map_err(|e| {
+                    format!("无法解密主机 {} 的私钥口令，已中止导出以保护凭据：{e}", row.0)
+                })?),
+                None => None,
+            };
             hosts.push(VaultHost {
                 id: row.0,
                 name: row.1,

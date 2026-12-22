@@ -380,14 +380,7 @@ fn ensure_parent(client: &mut Client, target: &str) {
 }
 
 fn replace_remote(client: &mut Client, temp: &str, target: &str) -> Result<(), String> {
-    if let Some((is_dir, _)) = ftp::file_info(client, target)? {
-        if is_dir {
-            return Err("目标是目录，无法覆盖".to_owned());
-        }
-        let _ = client.rm(target);
-    }
-    client
-        .rename(temp, target)
+    crate::ftp::replace_remote(client, temp, target)
         .map_err(|e| format!("替换 FTP 文件失败: {e}"))
 }
 
@@ -415,14 +408,5 @@ fn local_temp_path(target: &Path, job_id: &str) -> std::path::PathBuf {
 }
 
 fn replace_local(temp: &Path, target: &Path) -> Result<(), String> {
-    if let Err(first) = fs::rename(temp, target) {
-        if target.exists() {
-            let _ = fs::remove_file(target);
-        }
-        if let Err(second) = fs::rename(temp, target) {
-            let _ = fs::remove_file(temp);
-            return Err(format!("替换本地文件失败: {first} / {second}"));
-        }
-    }
-    Ok(())
+    crate::local_fs::replace_local(temp, target).map_err(|e| format!("替换本地文件失败: {e}"))
 }

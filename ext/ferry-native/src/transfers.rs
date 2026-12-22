@@ -475,7 +475,53 @@ fn unique_local_dir(path: &Path) -> PathBuf {
     unique_local_path(path)
 }
 
+/// Validates a path returned by a remote server before joining it to a local
+/// download root. Rejects absolute paths, `..`, separators hidden inside a
+/// name, NUL, and Windows device names.
+fn safe_rel_path(rel: &str) -> Result<PathBuf, String> {
+    if rel.trim().is_empty() {
+        return Err("相对路径为空".to_owned());
+    }
+    let mut out = PathBuf::new();
+    for part in rel.split('/') {
+        if part.is_empty() || part == "." || part == ".." {
+            return Err(format!("路径段无效：{part:?}"));
+        }
+        if part.contains('\\') || part.contains('\0') {
+            return Err("路径包含非法字符".to_owned());
+        }
+        #[cfg(windows)]
+        {
+            if part.contains(':') || part.ends_with([' ', '.']) {
+                return Err(format!("Windows 文件名无效：{part:?}"));
+            }
+            let stem = part.split('.').next().unwrap_or(part).to_ascii_uppercase();
+            let reserved = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+                || (stem.len() == 4
+                    && (stem.starts_with("COM") || stem.starts_with("LPT"))
+                    && stem.as_bytes()[3].is_ascii_digit());
+            if reserved {
+                return Err(format!("Windows 保留文件名：{part:?}"));
+            }
+        }
+        out.push(part);
+    }
+    Ok(out)
+}
+
 fn walk_local(root: &Path, prefix: &Path, out: &mut Vec<(PathBuf, String, u64)>) -> Result<(), String> {
+    walk_local_inner(root, prefix, out, 0)
+}
+
+fn walk_local_inner(
+    root: &Path,
+    prefix: &Path,
+    out: &mut Vec<(PathBuf, String, u64)>,
+    depth: usize,
+) -> Result<(), String> {
+    if depth > 64 {
+        return Err("目录嵌套超过 64 层，已停止展开".to_owned());
+    }
     let entries = std::fs::read_dir(root).map_err(|e| format!("读取目录 {} 失败: {e}", root.display()))?;
     for entry in entries {
         let entry = match entry {
@@ -483,19 +529,25 @@ fn walk_local(root: &Path, prefix: &Path, out: &mut Vec<(PathBuf, String, u64)>)
             Err(_) => continue,
         };
         let name = entry.file_name().to_string_lossy().into_owned();
+        // Use the entry's own type so symlinks are never followed (a symlink
+        // loop would otherwise recurse forever or copy files outside the tree).
+        let file_type = match entry.file_type() {
+            Ok(t) => t,
+            Err(_) => continue,
+        };
+        if file_type.is_symlink() {
+            continue;
+        }
         let rel = if prefix.as_os_str().is_empty() {
             PathBuf::from(&name)
         } else {
             prefix.join(&name)
         };
-        let meta = match entry.metadata() {
-            Ok(m) => m,
-            Err(_) => continue,
-        };
-        if meta.is_dir() {
-            walk_local(&entry.path(), &rel, out)?;
-        } else if meta.is_file() {
-            out.push((entry.path(), rel.to_string_lossy().replace('\\', "/"), meta.len()));
+        if file_type.is_dir() {
+            walk_local_inner(&entry.path(), &rel, out, depth + 1)?;
+        } else if file_type.is_file() {
+            let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+            out.push((entry.path(), rel.to_string_lossy().replace('\\', "/"), size));
         }
     }
     Ok(())
@@ -723,7 +775,9 @@ pub fn enqueue_download(payload: &str) -> Result<String, String> {
             }
         };
         for file in files {
-            let local = root.join(file.rel.replace('/', std::path::MAIN_SEPARATOR_STR));
+            let rel_path = safe_rel_path(&file.rel)
+                .map_err(|e| format!("拒绝不安全的下载路径 {:?}：{e}", file.rel))?;
+            let local = root.join(rel_path);
             jobs.push(new_job(
                 &input.backend,
                 &input.host_id,
@@ -1109,4 +1163,47 @@ fn run_job(job: &Job, data: Option<Arc<Vec<u8>>>) -> Result<RunOutcome, String> 
         Outcome::Done(bytes) => RunOutcome::Done(bytes),
         Outcome::Skipped => RunOutcome::Skipped,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn download_relative_paths_are_validated() {
+        assert!(safe_rel_path("folder/file.txt").is_ok());
+        for bad in ["", ".", "..", "../escape", "a/../../b", "/abs", "a//b", "a\\b", "a\0b"] {
+            assert!(safe_rel_path(bad).is_err(), "{bad:?} must be rejected");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn local_walk_skips_symlinks_and_avoids_cycles() {
+        use std::os::unix::fs::symlink;
+        let root = std::env::temp_dir().join(format!(
+            "ferry-walk-{}",
+            Uuid::new_v4().simple()
+        ));
+        let sub = root.join("sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::write(root.join("top.txt"), b"top").unwrap();
+        std::fs::write(sub.join("inner.txt"), b"inner").unwrap();
+        let outside = root.parent().unwrap().join(format!(
+            "ferry-outside-{}.txt",
+            Uuid::new_v4().simple()
+        ));
+        std::fs::write(&outside, b"outside").unwrap();
+        symlink(&root, sub.join("loop")).unwrap();
+        symlink(&outside, root.join("outside-link.txt")).unwrap();
+
+        let mut out = Vec::new();
+        walk_local(&root, Path::new(""), &mut out).unwrap();
+        let mut rels: Vec<String> = out.iter().map(|(_, rel, _)| rel.clone()).collect();
+        rels.sort();
+        assert_eq!(rels, vec!["sub/inner.txt".to_owned(), "top.txt".to_owned()]);
+
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_file(&outside);
+    }
 }

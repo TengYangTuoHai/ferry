@@ -10,6 +10,7 @@ import { FtpWorkspace } from "./src/FtpWorkspace";
 import { WebDavDialog } from "./src/WebDavDialog";
 import { SyncDialog } from "./src/SyncDialog";
 import { SshImportDialog } from "./src/SshImportDialog";
+import { KnownHostsDialog } from "./src/KnownHostsDialog";
 import { VaultDialog } from "./src/VaultDialog";
 import { AuthPromptDialog } from "./src/AuthPromptDialog";
 import type { AuthPromptRequest } from "./src/AuthPromptDialog";
@@ -29,6 +30,7 @@ function HostListScreen() {
   const webdavOpen = signal(false);
   const syncOpen = signal(false);
   const sshImportOpen = signal(false);
+  const knownHostsOpen = signal(false);
   const vaultOpen = signal(false);
   const filterMode = signal<"all" | "favorite" | "recent">("all");
   const groupFilter = signal<string | null>(null);
@@ -53,9 +55,9 @@ function HostListScreen() {
   const autoSyncTimer = setInterval(() => {
     void (async () => {
       if (autoSyncing) return;
+      autoSyncing = true;
       try {
         if (!(await Ferry.syncPending())) return;
-        autoSyncing = true;
         await Ferry.syncNow();
         await loadHosts();
       } catch {
@@ -218,6 +220,13 @@ function HostListScreen() {
               style={{ ...secondaryButtonStyle, marginRight: 8 }}
             >
               <Text style={{ color: colors.text, fontSize: 12 }}>导入 SSH</Text>
+            </Button>
+            <Button
+              testID="open-known-hosts"
+              onPress={() => knownHostsOpen.set(true)}
+              style={{ ...secondaryButtonStyle, marginRight: 8 }}
+            >
+              <Text style={{ color: colors.text, fontSize: 12 }}>主机指纹</Text>
             </Button>
             <Button
               testID="open-vault"
@@ -660,6 +669,9 @@ function HostListScreen() {
               onClose={() => sshImportOpen.set(false)}
               onImported={() => void loadHosts()}
             />
+          </If>
+          <If when={knownHostsOpen()}>
+            <KnownHostsDialog onClose={() => knownHostsOpen.set(false)} />
           </If>
           <If when={vaultOpen()}>
             <VaultDialog

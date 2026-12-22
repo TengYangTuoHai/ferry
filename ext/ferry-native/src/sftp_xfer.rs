@@ -378,13 +378,7 @@ async fn ensure_remote_parent(sftp: &SftpSession, target: &str) {
 }
 
 async fn replace_remote(sftp: &SftpSession, temp: &str, target: &str) -> Result<(), String> {
-    if let Ok(meta) = sftp.metadata(target).await {
-        if meta.is_dir() {
-            return Err("目标是目录，无法覆盖".to_owned());
-        }
-        let _ = sftp.remove_file(target).await;
-    }
-    sftp.rename(temp, target)
+    crate::sftp::replace_remote(sftp, temp, target)
         .await
         .map_err(|e| format!("替换远端文件失败: {e}"))
 }
@@ -410,14 +404,5 @@ fn local_temp_path(target: &Path, suffix: &str) -> std::path::PathBuf {
 }
 
 fn replace_local(temp: &Path, target: &Path) -> Result<(), String> {
-    if let Err(first) = std::fs::rename(temp, target) {
-        if target.exists() {
-            let _ = std::fs::remove_file(target);
-        }
-        if let Err(second) = std::fs::rename(temp, target) {
-            let _ = std::fs::remove_file(temp);
-            return Err(format!("替换本地文件失败: {first} / {second}"));
-        }
-    }
-    Ok(())
+    crate::local_fs::replace_local(temp, target).map_err(|e| format!("替换本地文件失败: {e}"))
 }

@@ -679,6 +679,10 @@ pub(crate) async fn connect_authenticated_with_remote(
     let mut current: Option<client::Handle<ClientHandler>> = None;
 
     for (index, hop) in hops.iter().enumerate() {
+        // Only the final hop inherits the user's TOFU decision. A changed key
+        // on a jump host must never be accepted silently just because the
+        // user accepted a change on the target.
+        let hop_trust = hop_trust(index, hops.len(), trust);
         let handle = if index == 0 {
             let stream = tokio::time::timeout(
                 Duration::from_secs(15),
@@ -687,7 +691,7 @@ pub(crate) async fn connect_authenticated_with_remote(
             .await
             .map_err(|_| format!("连接 {}:{} 超时", hop.host, hop.port))?
             .map_err(|e| format!("连接 {}:{} 失败: {e}", hop.host, hop.port))?;
-            connect_over(hop, trust, evt_tx, config.clone(), stream, &remote_map).await?
+            connect_over(hop, hop_trust, evt_tx, config.clone(), stream, &remote_map).await?
         } else {
             let prev = current
                 .as_ref()
@@ -699,7 +703,7 @@ pub(crate) async fn connect_authenticated_with_remote(
             .await
             .map_err(|_| format!("通过跳板机连接 {}:{} 超时", hop.host, hop.port))?
             .map_err(|e| format!("跳板机转发到 {}:{} 失败: {e}", hop.host, hop.port))?;
-            connect_over(hop, trust, evt_tx, config.clone(), channel.into_stream(), &remote_map).await?
+            connect_over(hop, hop_trust, evt_tx, config.clone(), channel.into_stream(), &remote_map).await?
         };
         if let Some(prev) = current.replace(handle) {
             jump_handles.push(prev);
@@ -711,6 +715,17 @@ pub(crate) async fn connect_authenticated_with_remote(
         handle,
         _jumps: jump_handles,
     })
+}
+
+/// Trust policy for hop `index` of `len`: only the final hop inherits the
+/// caller's `once`/`update` decision; jump hosts always require their stored
+/// key to match.
+fn hop_trust(index: usize, len: usize, trust: &str) -> &str {
+    if index + 1 >= len {
+        trust
+    } else {
+        "strict"
+    }
 }
 
 /// Runs the keyboard-interactive (2FA / OTP) authentication loop, asking the
@@ -1002,5 +1017,19 @@ fn hex_val(b: u8) -> Option<u8> {
         b'a'..=b'f' => Some(b - b'a' + 10),
         b'A'..=b'F' => Some(b - b'A' + 10),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::hop_trust;
+
+    #[test]
+    fn only_the_final_hop_inherits_trust() {
+        assert_eq!(hop_trust(0, 1, "update"), "update");
+        assert_eq!(hop_trust(0, 3, "update"), "strict");
+        assert_eq!(hop_trust(1, 3, "once"), "strict");
+        assert_eq!(hop_trust(2, 3, "once"), "once");
+        assert_eq!(hop_trust(2, 3, "strict"), "strict");
     }
 }

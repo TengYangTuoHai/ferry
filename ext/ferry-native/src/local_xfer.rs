@@ -146,14 +146,5 @@ fn temp_path(target: &Path, job_id: &str) -> PathBuf {
 }
 
 fn replace_file(temp: &Path, target: &Path) -> Result<(), String> {
-    if let Err(first) = fs::rename(temp, target) {
-        if target.exists() {
-            let _ = fs::remove_file(target);
-        }
-        if let Err(second) = fs::rename(temp, target) {
-            let _ = fs::remove_file(temp);
-            return Err(format!("替换文件失败: {first} / {second}"));
-        }
-    }
-    Ok(())
+    crate::local_fs::replace_local(temp, target)
 }

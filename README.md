@@ -18,6 +18,9 @@
 - **加密保险库导出 / 导入**：顶栏“保险库”可把主机、凭据、分组 / 标签 / 收藏、端口转发和 known_hosts 导出为 `.ferryvault`；文件用 Argon2id 派生密钥 + XChaCha20-Poly1305 加密，主口令与一次性恢复密钥都能解锁。导入可选合并或覆盖同 ID 记录
 - **主机分组 / 标签 / 收藏 / 最近**：主机可设置分组与多个标签；列表按分组分区显示，可按分组、标签、收藏筛选，也可只看最近连接；每行星标可直接收藏 / 取消收藏，新建 / 编辑弹窗可填写分组、标签与收藏状态
 - **OpenSSH 导入**：顶栏“导入 SSH”预览并导入 `~/.ssh/config` 的 Host / HostName / User / Port / IdentityFile / IdentityAgent / ProxyJump / LocalForward / RemoteForward / DynamicForward，以及 `known_hosts`；重复主机 / 转发会跳过。`Include`（含通配）会展开；常见的 `ProxyCommand ssh -W %h:%p jump` 会转换为跳板机，`nc` / `connect` / `socat` 直连形式会识别，其余 `ProxyCommand`、`Match` 与哈希 / 通配 known_hosts 条目会给出提示并跳过
+- **主机指纹管理器**：顶栏“主机指纹”列出已信任的 known_hosts 记录（主机、端口、密钥类型、SHA-256 指纹与记录时间），可删除单条记录让下次连接重新 TOFU；删除仅影响本机记录
+- **文件面板筛选与名称校验**：当前目录可按名称实时筛选；新建文件 / 目录与重命名会拒绝 `.`、`..` 以及包含 `/` 或 `\` 的名称，避免误写到当前目录之外
+- **编辑器未保存保护**：点击当前已打开的文件不会重新加载并丢弃修改；关闭编辑器、返回主机列表或切换文件前都会确认放弃修改；打开失败的错误在当前工作区顶部始终可见
 - 主机配置存本机 SQLite；密码、私钥口令用本机密钥加密保存（Phase 0 是 0600 密钥文件，后续换 OS Keychain / Keystore）
 - SSH 终端：密码、私钥（含私钥口令）、SSH agent、keyboard-interactive（2FA / OTP 弹窗逐项应答）认证，PTY、输入、窗口尺寸变化、OSC 7 当前目录、OSC 0/2 标题
 - **Ghostty 终端视图（Spike）**：终端已从 `nsh/base Terminal` 切换为自定义 Rust 组件 `FerryTerminal`，底层用 `libghostty-vt`（`ghostty-vt = "=0.9.0"`）+ NSH canvas 自绘；支持颜色/光标（含闪烁）、平滑滚动回看（滚轮、Shift+PageUp/Down）、选区复制与 OSC 52 程序写剪贴板（onCopy → 剪贴板）、括号粘贴、程序鼠标上报、IME 组合态浮层、终端内查找（高亮与自动定位）、Ctrl/Cmd+点击打开链接（明文 URL 与 OSC 8）；终端输出由 Rust 会话直连 emulator（不经过 TSX）；每行独立 canvas（行槽位按需动态增长、不设 256 上限），基于 Ghostty dirty rows 只重绘变化的行；搜索激活时仅高亮范围变化才全量刷新；相邻背景/ASCII 文本 run 合并绘制；完整记录与限制见 [docs/ghostty-spike.md](docs/ghostty-spike.md)
@@ -36,7 +39,7 @@
 
 尚未实现（已排期）：超大目录入队时的后台展开、FTPS 私有 CA 的 UI 配置、任意 ProxyCommand 执行、真实 Nextcloud / 坚果云验证、系统 Keychain、移动端真机与商店构建。
 
-Phase 0 验证记录见 [docs/phase0-report.md](docs/phase0-report.md)。
+Phase 0 验证记录见 [docs/phase0-report.md](docs/phase0-report.md)。2026-12-22 夜间改动记录见 [docs/overnight-2026-12-22.md](docs/overnight-2026-12-22.md)。
 
 ## 目录
 
@@ -79,7 +82,10 @@ nsh run                    # 本机原生窗口（macOS 为 AppKit）
 nsh check                  # Rust cargo check + TSX 类型检查
 nsh test                   # Rust 测试 + headless TSX 测试
 nsh test --target macos    # 在真实 AppKit 宿主上跑测试（可选）
+scripts/verify.sh          # check + test，使用临时 FERRY_DATA_DIR，不读写真实主机数据
 ```
+
+测试会使用 `FERRY_DATA_DIR` 指向的数据目录；未设置时会回退到真实应用数据目录。可用 `scripts/verify.sh` 自动使用临时目录，或直接运行 `nsh test` 前手动设置 `FERRY_DATA_DIR`，避免测试期间的主机记录进入日常数据库。
 
 首次进入是空主机列表。点“新建主机”，填写地址、端口、用户名与密码或私钥路径；保存后点“打开终端”。
 

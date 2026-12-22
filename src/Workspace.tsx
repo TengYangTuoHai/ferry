@@ -273,9 +273,13 @@ export function Workspace(props: { host: Host; onBack: () => void }) {
   const editorLineEnding = signal("lf");
   const encodingOpen = signal(false);
   const conflict = signal<{ size: number | null; mtime: number | null } | null>(null);
-  const discard = signal<null | { kind: "close" } | { kind: "open"; path: string }>(null);
+  const discard = signal<
+    null | { kind: "close" } | { kind: "back" } | { kind: "open"; path: string }
+  >(null);
+  let openSeq = 0;
 
   const doOpen = async (path: string) => {
+    const seq = ++openSeq;
     editorLoading.set(true);
     fileError.set("");
     editorMessage.set("");
@@ -283,6 +287,7 @@ export function Workspace(props: { host: Host; onBack: () => void }) {
       const raw = isLocal
         ? await Ferry.localRead(path)
         : await Ferry.sftpRead(host.id, path);
+      if (seq !== openSeq) return;
       const file = JSON.parse(raw) as FileText;
       editorPath.set(file.path);
       editorContent.set(file.content);
@@ -295,19 +300,21 @@ export function Workspace(props: { host: Host; onBack: () => void }) {
       editorDirty.set(false);
       activeTab.set("editor");
     } catch (e) {
-      fileError.set(errorText(e));
+      if (seq === openSeq) fileError.set(errorText(e));
     } finally {
-      editorLoading.set(false);
+      if (seq === openSeq) editorLoading.set(false);
     }
   };
 
   const openFile = (path: string) => {
-    if (editorDirty() && editorPath() !== path) {
-      discard.set({ kind: "open", path });
+    // Clicking the file that is already open just brings the editor forward;
+    // reloading it would silently discard unsaved edits.
+    if (editorPath() === path) {
+      activeTab.set("editor");
       return;
     }
-    if (editorPath() === path && !editorDirty()) {
-      activeTab.set("editor");
+    if (editorDirty()) {
+      discard.set({ kind: "open", path });
       return;
     }
     void doOpen(path);
@@ -376,6 +383,8 @@ export function Workspace(props: { host: Host; onBack: () => void }) {
     if (!pending) return;
     if (pending.kind === "open") {
       void doOpen(pending.path);
+    } else if (pending.kind === "back") {
+      props.onBack();
     } else {
       editorPath.set(null);
       editorDirty.set(false);
@@ -395,7 +404,11 @@ export function Workspace(props: { host: Host; onBack: () => void }) {
   };
 
   const back = () => {
-    props.onBack();
+    if (editorDirty()) {
+      discard.set({ kind: "back" });
+    } else {
+      props.onBack();
+    }
   };
 
   const handleRenamed = (from: string, to: string) => {
@@ -656,7 +669,7 @@ export function Workspace(props: { host: Host; onBack: () => void }) {
             {compact() ? "文件" : sidebarOpen() ? "隐藏文件" : "显示文件"}
           </Text>
         </Button>
-        <If when={activeState() !== "connecting"}>
+        <If when={activeState() !== "connecting" && activeState() !== "connected"}>
           <Button testID="workspace-reconnect" onPress={reconnectActive} style={{ ...secondaryButtonStyle, height: 30 }}>
             <Text style={{ color: colors.text, fontSize: 12 }}>重新连接</Text>
           </Button>
@@ -686,6 +699,29 @@ export function Workspace(props: { host: Host; onBack: () => void }) {
               <Text style={{ color: colors.text, fontSize: 11 }}>重试</Text>
             </Button>
           </If>
+        </View>
+      </If>
+
+      {/* Editor open errors stay visible even when the file sidebar is closed. */}
+      <If when={fileError()}>
+        <View
+          testID="editor-error"
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            paddingLeft: 12,
+            paddingRight: 12,
+            paddingTop: 8,
+            paddingBottom: 8,
+            backgroundColor: "#2a1519",
+            borderBottomWidth: 1,
+            borderBottomColor: "#54313a",
+          }}
+        >
+          <Text style={{ flex: 1, color: colors.danger, fontSize: 12 }}>{fileError()}</Text>
+          <Button onPress={() => fileError.set("")} style={{ ...secondaryButtonStyle, height: 26 }}>
+            <Text style={{ color: colors.text, fontSize: 11 }}>关闭提示</Text>
+          </Button>
         </View>
       </If>
 
@@ -989,22 +1025,6 @@ export function Workspace(props: { host: Host; onBack: () => void }) {
                 : { flexDirection: "column", alignSelf: "stretch" }
             }
           >
-            <If when={fileError()}>
-              <Text
-                testID="file-error"
-                style={{
-                  width: 330,
-                  color: colors.danger,
-                  fontSize: 11,
-                  padding: 8,
-                  backgroundColor: "#2a1519",
-                  borderLeftWidth: 1,
-                  borderLeftColor: "#54313a",
-                }}
-              >
-                {fileError()}
-              </Text>
-            </If>
             <FilePanel
               hostId={host.id}
               backend={isLocal ? "local" : "sftp"}
@@ -1093,7 +1113,9 @@ export function Workspace(props: { host: Host; onBack: () => void }) {
             <Text style={{ color: colors.muted, fontSize: 12, marginBottom: 14 }}>
               {discard()?.kind === "open"
                 ? "当前文件尚未保存，继续将打开另一个文件并丢弃这些修改。"
-                : "当前文件尚未保存，关闭编辑器会丢弃这些修改。"}
+                : discard()?.kind === "back"
+                  ? "当前文件尚未保存，返回主机列表会关闭编辑器并丢弃这些修改。"
+                  : "当前文件尚未保存，关闭编辑器会丢弃这些修改。"}
             </Text>
             <View style={{ flexDirection: "row", gap: 8, justifyContent: "flex-end" }}>
               <Button testID="discard-cancel" onPress={() => discard.set(null)} style={secondaryButtonStyle}>

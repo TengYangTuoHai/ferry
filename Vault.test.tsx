@@ -4,8 +4,9 @@ import { Ferry } from "ferry-native";
 
 test("exports and imports an encrypted vault", async () => {
   const name = "Vault Box";
-  const uiPath = "/tmp/ferry-vault-test.ferryvault";
-  const isoPath = "/tmp/ferry-vault-iso.ferryvault";
+  const stamp = `${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+  const uiPath = `/tmp/ferry-vault-test-${stamp}.ferryvault`;
+  const isoPath = `/tmp/ferry-vault-iso-${stamp}.ferryvault`;
   const passphrase = "ferry-vault-pass";
   const app = await open("./App.tsx", {
     width: 1280,
@@ -78,4 +79,12 @@ test("exports and imports an encrypted vault", async () => {
   await deleteHost();
   await importWith(iso.recoveryKey);
   await deleteHost();
+
+  for (const path of [uiPath, isoPath]) {
+    try {
+      await Ferry.localDelete(path);
+    } catch {
+      // The temporary vault may already be gone.
+    }
+  }
 });

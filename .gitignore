@@ -1,5 +1,30 @@
+# Build outputs
 .nsh/
 target/
 dist/
+node_modules/
+
+# Local runtime data and credentials (must never be committed)
+ferry.db
+ferry.db-*
+*.sqlite
+*.sqlite-*
+local.key
 *.ferryvault
+
+# Environment files
+.env
+.env.*
+
+# Editor / OS artifacts
 .DS_Store
+Thumbs.db
+.idea/
+*.swp
+*.swo
+*~
+
+# Misc leftovers
+*.log
+*.tmp
+*.ferry-bak-*

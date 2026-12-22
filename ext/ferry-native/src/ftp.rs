@@ -442,12 +442,9 @@ pub async fn write(
             uuid::Uuid::new_v4().simple()
         );
         client.put(&tmp, &bytes)?;
-        if client.rename(&tmp, &path).is_err() {
-            let _ = client.rm(&path);
-            if let Err(e) = client.rename(&tmp, &path) {
-                let _ = client.rm(&tmp);
-                return Err(format!("替换 FTP 文件失败: {e}"));
-            }
+        if let Err(e) = replace_remote(client, &tmp, &path) {
+            let _ = client.rm(&tmp);
+            return Err(format!("替换 FTP 文件失败: {e}"));
         }
         let stat = stat_file(client, &path)?;
         let size = stat.as_ref().map(|(s, _)| *s).unwrap_or(bytes.len() as u64);
@@ -475,19 +472,45 @@ pub async fn delete(host_id: String, path: String) -> Result<(), String> {
 /// Renames / moves an FTP entry, replacing an existing target.
 pub async fn rename(host_id: String, from: String, to: String) -> Result<(), String> {
     run_ftp(host_id, move |client| {
-        if client.rename(&from, &to).is_ok() {
-            return Ok(());
-        }
-        if let Ok(Some((is_dir, _))) = file_info(client, &to) {
-            if is_dir {
-                let _ = client.rmdir(&to);
-            } else {
-                let _ = client.rm(&to);
-            }
-        }
-        client.rename(&from, &to)
+        replace_remote(client, &from, &to)
     })
     .await
+}
+
+/// Replaces `target` with `temp` without deleting the old target first. FTP
+/// servers often refuse to rename over a file, so the old file is moved to a
+/// backup and restored if the second rename fails.
+pub(crate) fn replace_remote(client: &mut Client, temp: &str, target: &str) -> Result<(), String> {
+    match client.rename(temp, target) {
+        Ok(()) => return Ok(()),
+        Err(first) => {
+            match file_info(client, target)
+                .map_err(|e| format!("{first} / 读取目标信息失败: {e}"))?
+            {
+                Some((true, _)) => return Err("目标是目录，无法覆盖".to_owned()),
+                None => return Err(first.to_string()),
+                Some((false, _)) => {}
+            }
+            let backup = format!(
+                "{}.ferry-bak-{}",
+                target.trim_end_matches('/'),
+                uuid::Uuid::new_v4().simple()
+            );
+            client
+                .rename(target, &backup)
+                .map_err(|e| format!("{first} / 备份原文件失败: {e}"))?;
+            match client.rename(temp, target) {
+                Ok(()) => {
+                    let _ = client.rm(&backup);
+                    Ok(())
+                }
+                Err(second) => {
+                    let _ = client.rename(&backup, target);
+                    Err(format!("{first} / {second}"))
+                }
+            }
+        }
+    }
 }
 
 /// Changes permissions with `SITE CHMOD` (servers may not support it).

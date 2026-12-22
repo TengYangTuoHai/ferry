@@ -1,4 +1,4 @@
-import { effect, signal, Scroll, Text, View } from "nsh";
+import { computed, effect, signal, Scroll, Text, View } from "nsh";
 import { Picker } from "nsh";
 import type { PickedFile } from "nsh";
 import { pickSavePath } from "nsh/desktop";
@@ -11,6 +11,14 @@ import { colors, dangerButtonStyle, inputStyle, monoFont, secondaryButtonStyle }
 export type FileBackend = "sftp" | "ftp" | "local";
 
 const PICK_MAX_BYTES = 64 * 1024 * 1024;
+
+/** Rejects names that would escape the current directory or form a subpath. */
+export function invalidEntryName(name: string): string {
+  if (name === "." || name === "..") return "名称不能是 . 或 ..";
+  if (name.includes("/") || name.includes("\\")) return "名称不能包含 / 或 \\";
+  if (name.includes("\0")) return "名称包含无效字符";
+  return "";
+}
 
 export function bytesToBase64(bytes: Uint8Array): string {
   let binary = "";
@@ -40,6 +48,7 @@ export function FilePanel(props: {
 
   const path = signal("");
   const entries = signal<FileEntry[]>([]);
+  const query = signal("");
   const loading = signal(false);
   const error = signal("");
   const notice = signal("");
@@ -83,11 +92,14 @@ export function FilePanel(props: {
       const raw = await listCall(target);
       if (seq !== requestSeq) return;
       const listing = JSON.parse(raw) as Listing;
+      if (listing.path !== path()) query.set("");
       path.set(listing.path);
       entries.set(listing.entries);
       lastRequested = listing.path;
     } catch (e) {
       if (seq !== requestSeq) return;
+      // Allow a later cwd change (or the cwd effect) to retry this path.
+      if (!force && lastRequested === key) lastRequested = null;
       error.set(errorText(e));
     } finally {
       if (seq === requestSeq) loading.set(false);
@@ -104,6 +116,13 @@ export function FilePanel(props: {
   const goUp = () => {
     if (path()) void load(parentRemote(path()), true);
   };
+
+  const filtered = computed(() => {
+    const q = query().trim().toLowerCase();
+    const list = entries();
+    if (!q) return list;
+    return list.filter((entry) => entry.name.toLowerCase().includes(q));
+  });
 
   const openEntry = (entry: FileEntry) => {
     if (entry.isDir) {
@@ -177,6 +196,11 @@ export function FilePanel(props: {
   const createDir = async () => {
     const name = newDirName().trim();
     if (!name || busy()) return;
+    const invalid = invalidEntryName(name);
+    if (invalid) {
+      error.set(invalid);
+      return;
+    }
     busy.set(true);
     error.set("");
     try {
@@ -194,6 +218,11 @@ export function FilePanel(props: {
   const createFile = async () => {
     const name = newFileName().trim();
     if (!name || busy()) return;
+    const invalid = invalidEntryName(name);
+    if (invalid) {
+      error.set(invalid);
+      return;
+    }
     busy.set(true);
     error.set("");
     try {
@@ -216,6 +245,11 @@ export function FilePanel(props: {
     if (!entry || !name || busy()) return;
     if (name === entry.name) {
       renameEntry.set(null);
+      return;
+    }
+    const invalid = invalidEntryName(name);
+    if (invalid) {
+      error.set(invalid);
       return;
     }
     busy.set(true);
@@ -470,6 +504,17 @@ export function FilePanel(props: {
             </Button>
           </View>
         </View>
+        <View style={{ marginTop: 6 }}>
+          <Input
+            testID={tid("search")}
+            value={query()}
+            onChange={(e) => query.set(e.value)}
+            placeholder="筛选当前目录…"
+            autoCapitalize="none"
+            autoCorrect={false}
+            style={{ ...inputStyle, height: 28, fontSize: 11 }}
+          />
+        </View>
         <If when={newDirOpen()}>
           <View style={{ flexDirection: "row", gap: 6, marginTop: 6 }}>
             <View style={{ flex: 1 }}>
@@ -543,7 +588,7 @@ export function FilePanel(props: {
 
       <Scroll style={{ flex: 1 }}>
         <View style={{ flexDirection: "column", paddingTop: 4, paddingBottom: 8 }}>
-          <Each of={entries()} key={(e) => `${e.name}:${e.size}:${e.mtime ?? 0}:${e.permissions ?? 0}`}>
+          <Each of={filtered()} key={(e) => `${e.name}:${e.size}:${e.mtime ?? 0}:${e.permissions ?? 0}`}>
             {(item) => {
               const e = item();
               return (
@@ -596,6 +641,9 @@ export function FilePanel(props: {
           </Each>
           <If when={!loading() && entries().length === 0 && !error()}>
             <Text style={{ color: colors.faint, fontSize: 12, padding: 12 }}>空目录</Text>
+          </If>
+          <If when={!loading() && entries().length > 0 && filtered().length === 0}>
+            <Text style={{ color: colors.faint, fontSize: 12, padding: 12 }}>没有匹配的文件</Text>
           </If>
         </View>
       </Scroll>

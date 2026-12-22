@@ -215,16 +215,13 @@ pub fn write(
         let _ = fs::remove_file(&tmp);
         return Err(format!("写入临时文件失败: {e}"));
     }
-
-    if let Err(first) = fs::rename(&tmp, &target) {
-        // Windows rename does not replace an existing file.
-        if target.exists() {
-            let _ = fs::remove_file(&target);
-        }
-        if let Err(second) = fs::rename(&tmp, &target) {
-            let _ = fs::remove_file(&tmp);
-            return Err(format!("替换本机文件失败: {first} / {second}"));
-        }
+    // Keep the original file's permission bits when replacing it.
+    if let Some(meta) = &current {
+        let _ = fs::set_permissions(&tmp, meta.permissions());
+    }
+    if let Err(e) = replace_local(&tmp, &target) {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("替换本机文件失败: {e}"));
     }
 
     let meta = fs::metadata(&target).map_err(|e| format!("写入后读取信息失败: {e}"))?;
@@ -258,20 +255,62 @@ pub fn delete(path: String) -> Result<(), String> {
 pub fn rename(from: String, to: String) -> Result<(), String> {
     let source = expand(&from)?;
     let target = expand(&to)?;
-    if let Err(first) = fs::rename(&source, &target) {
-        if target.exists() {
-            let meta = fs::symlink_metadata(&target).map_err(|e| format!("读取目标信息失败: {e}"))?;
-            if meta.is_dir() {
-                let _ = fs::remove_dir(&target);
-            } else {
-                let _ = fs::remove_file(&target);
-            }
+    replace_local(&source, &target).map_err(|e| format!("重命名失败: {e}"))
+}
+
+fn remove_any(path: &Path) {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_dir() => {
+            let _ = fs::remove_dir(path);
         }
-        if let Err(second) = fs::rename(&source, &target) {
-            return Err(format!("重命名失败: {first} / {second}"));
+        Ok(_) => {
+            let _ = fs::remove_file(path);
+        }
+        Err(_) => {}
+    }
+}
+
+/// Atomically replaces `target` with `source`. If the platform/filesystem
+/// refuses to rename over an existing file, the old target is moved aside
+/// first and restored if the second rename fails, so the destination is never
+/// deleted only to lose both copies.
+pub(crate) fn replace_local(source: &Path, target: &Path) -> Result<(), String> {
+    let first = match fs::rename(source, target) {
+        Ok(()) => return Ok(()),
+        Err(e) => e,
+    };
+    // Only do the backup dance when both paths exist; otherwise the failure
+    // is about the source or parent directory and deleting the target would
+    // make things worse.
+    if fs::symlink_metadata(source).is_err() || fs::symlink_metadata(target).is_err() {
+        return Err(first.to_string());
+    }
+    let parent = target
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."));
+    let name = target
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "file".to_owned());
+    let backup = parent.join(format!(".{name}.ferry-bak-{}", Uuid::new_v4().simple()));
+    fs::rename(target, &backup).map_err(|e| format!("{first} / 备份原文件失败: {e}"))?;
+    match fs::rename(source, target) {
+        Ok(()) => {
+            remove_any(&backup);
+            Ok(())
+        }
+        Err(second) => {
+            if let Err(restore) = fs::rename(&backup, target) {
+                return Err(format!(
+                    "{first} / {second}（原文件备份保留在 {}，恢复失败: {restore}）",
+                    backup.display()
+                ));
+            }
+            Err(format!("{first} / {second}"))
         }
     }
-    Ok(())
 }
 
 /// Changes a local entry's permission bits on Unix.
@@ -290,3 +329,90 @@ pub fn chmod(path: String, mode: u32) -> Result<(), String> {
     }
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "ferry-local-{tag}-{}",
+            Uuid::new_v4().simple()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn write_preserves_permissions_and_leaves_no_temp_files() {
+        let dir = temp_dir("write");
+        let target = dir.join("notes.txt");
+        fs::write(&target, "old").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        let result = write(
+            target.to_string_lossy().into_owned(),
+            "new content".to_owned(),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(result.contains("notes.txt"));
+        assert_eq!(fs::read_to_string(&target).unwrap(), "new content");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&target).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        let names: Vec<String> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, vec!["notes.txt".to_owned()]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rename_missing_source_never_deletes_destination() {
+        let dir = temp_dir("rename");
+        let source = dir.join("missing.txt");
+        let target = dir.join("keep.txt");
+        fs::write(&target, "keep me").unwrap();
+        let err = rename(
+            source.to_string_lossy().into_owned(),
+            target.to_string_lossy().into_owned(),
+        )
+        .expect_err("missing source must fail");
+        assert!(!err.is_empty());
+        assert_eq!(fs::read_to_string(&target).unwrap(), "keep me");
+        let backups: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().contains("ferry-bak"))
+            .collect();
+        assert!(backups.is_empty(), "failed rename must not create backups");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rename_replaces_existing_file() {
+        let dir = temp_dir("rename-ok");
+        let source = dir.join("new.txt");
+        let target = dir.join("old.txt");
+        fs::write(&source, "new").unwrap();
+        fs::write(&target, "old").unwrap();
+        rename(
+            source.to_string_lossy().into_owned(),
+            target.to_string_lossy().into_owned(),
+        )
+        .unwrap();
+        assert_eq!(fs::read_to_string(&target).unwrap(), "new");
+        assert!(!source.exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

@@ -64,6 +64,10 @@ export function HostForm(props: {
       error.set("请填写用户名");
       return;
     }
+    if (!/^\d+$/.test(port().trim())) {
+      error.set("端口必须是 1–65535 之间的整数");
+      return;
+    }
     const portNum = Number.parseInt(port(), 10);
     if (!Number.isFinite(portNum) || portNum < 1 || portNum > 65535) {
       error.set("端口必须在 1–65535 之间");
@@ -73,9 +77,32 @@ export function HostForm(props: {
       error.set("请填写私钥文件路径");
       return;
     }
-    if ((protocol() !== "ssh" || authMethod() === "password") && !editing && !password()) {
-      error.set("请填写密码");
+    const needsPassword = protocol() !== "ssh" || authMethod() === "password";
+    if (needsPassword && !password() && !editing?.hasPassword) {
+      error.set("请填写密码（该主机尚未保存密码）");
       return;
+    }
+    const byId = new Map(props.hosts.map((h) => [h.id, h]));
+    const validJumps = protocol() === "ssh"
+      ? jumpIds().filter((id) => {
+          const jump = byId.get(id);
+          return jump && jump.id !== editing?.id && jump.protocol === "ssh";
+        })
+      : [];
+    if (protocol() === "ssh" && editing?.id) {
+      // Walk the selected chain to reject A → B → A cycles before saving.
+      const seen = new Set<string>();
+      const stack = [...validJumps];
+      while (stack.length > 0) {
+        const id = stack.pop() as string;
+        if (id === editing.id) {
+          error.set("跳板机链不能形成循环");
+          return;
+        }
+        if (seen.has(id)) continue;
+        seen.add(id);
+        for (const next of byId.get(id)?.jumpIds ?? []) stack.push(next);
+      }
     }
     busy.set(true);
     try {
@@ -99,7 +126,7 @@ export function HostForm(props: {
         payload.keyPath = keyPath().trim();
         if (passphrase()) payload.passphrase = passphrase();
       }
-      payload.jumpIds = protocol() === "ssh" ? jumpIds() : [];
+      payload.jumpIds = validJumps;
       await Ferry.saveHost(JSON.stringify(payload));
       props.onSaved();
     } catch (e) {
@@ -409,13 +436,14 @@ export function HostForm(props: {
                 {(item) => {
                   const h = item();
                   const index = () => jumpIds().indexOf(h.id);
+                  const isSsh = h.protocol === "ssh";
                   return (
                     <Button
                       testID={`jump-${h.id}`}
                       onPress={() => {
                         if (index() >= 0) {
                           jumpIds.set(jumpIds().filter((id) => id !== h.id));
-                        } else {
+                        } else if (isSsh) {
                           jumpIds.set([...jumpIds(), h.id]);
                         }
                       }}
@@ -423,12 +451,14 @@ export function HostForm(props: {
                         ...secondaryButtonStyle,
                         height: 30,
                         justifyContent: "flex-start",
+                        opacity: isSsh || index() >= 0 ? 1 : 0.55,
                         borderColor: index() >= 0 ? colors.accent : colors.border,
                       }}
                     >
                       <Text style={{ color: index() >= 0 ? colors.accent : colors.text, fontSize: 12 }}>
                         {index() >= 0 ? `${index() + 1}. ` : ""}
                         {h.name}（{h.username}@{h.host}:{h.port}）
+                        {!isSsh && index() < 0 ? " · 仅 SSH 主机可作跳板" : ""}
                       </Text>
                     </Button>
                   );

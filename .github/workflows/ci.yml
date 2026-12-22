@@ -13,4 +13,6 @@ jobs:
       - name: Check
         run: nsh check
       - name: Test
+        env:
+          FERRY_DATA_DIR: ${{ runner.temp }}/ferry-test-data
         run: nsh test
