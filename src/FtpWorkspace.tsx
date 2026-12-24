@@ -4,7 +4,7 @@ import { titleBar } from "nsh/desktop";
 import { Ferry } from "ferry-native";
 import type { FileStat, FileText, Host } from "./model";
 import { encodingLabel, errorText, formatSize, languageFor, lineEndingLabel } from "./model";
-import { colors, dangerButtonStyle, monoFont, primaryButtonStyle, secondaryButtonStyle } from "./theme";
+import { colors, dangerButtonStyle, dialogStyle, monoFont, primaryButtonStyle, secondaryButtonStyle } from "./theme";
 import { FilePanel } from "./FilePanel";
 import { EditorEncodingDialog } from "./EditorEncodingDialog";
 
@@ -372,7 +372,7 @@ export function FtpWorkspace(props: { host: Host; onBack: () => void }) {
           onOpenChange={(e) => {
             if (!e.open) conflict.set(null);
           }}
-          style={{ width: 430, margin: "auto", backgroundColor: colors.panel, borderWidth: 1, borderColor: colors.border, borderRadius: 12, padding: 20 }}
+          style={dialogStyle(430)}
           backdropStyle={{ backgroundColor: "rgba(0, 0, 0, 0.58)" }}
         >
           <View style={{ flexDirection: "column" }}>
@@ -415,7 +415,7 @@ export function FtpWorkspace(props: { host: Host; onBack: () => void }) {
           onOpenChange={(e) => {
             if (!e.open) discard.set(null);
           }}
-          style={{ width: 400, margin: "auto", backgroundColor: colors.panel, borderWidth: 1, borderColor: colors.border, borderRadius: 12, padding: 20 }}
+          style={dialogStyle(400)}
           backdropStyle={{ backgroundColor: "rgba(0, 0, 0, 0.58)" }}
         >
           <View style={{ flexDirection: "column" }}>

@@ -1,8 +1,8 @@
-import { cleanup, signal, Text, View } from "nsh";
+import { Clipboard, signal, Text, View } from "nsh";
 import { Button, Dialog, Input } from "nsh/base";
 import { Ferry } from "ferry-native";
 import { errorText } from "./model";
-import { colors, dangerButtonStyle, inputStyle, labelStyle, primaryButtonStyle, secondaryButtonStyle } from "./theme";
+import { colors, dangerButtonStyle, dialogStyle, inputStyle, labelStyle, monoFont, primaryButtonStyle, secondaryButtonStyle } from "./theme";
 
 interface SyncStatus {
   configured: boolean;
@@ -20,6 +20,19 @@ export function SyncDialog(props: { onClose: () => void; onSynced: () => void })
   const error = signal("");
   const notice = signal("");
   const resetArmed = signal(false);
+  const vaultCopied = signal(false);
+
+  const copyVaultId = async () => {
+    const id = status()?.vaultId;
+    if (!id) return;
+    try {
+      await Clipboard.writeText(id);
+      vaultCopied.set(true);
+      setTimeout(() => vaultCopied.set(false), 1800);
+    } catch (e) {
+      error.set(errorText(e));
+    }
+  };
 
   const url = signal("");
   const username = signal("");
@@ -95,7 +108,7 @@ export function SyncDialog(props: { onClose: () => void; onSynced: () => void })
       const summary = JSON.parse(raw) as { pulled: number; pushed: number; warnings?: string[] };
       let msg = `同步完成：拉取 ${summary.pulled} 个分段，推送 ${summary.pushed} 个分段`;
       if (summary.warnings && summary.warnings.length > 0) {
-        msg += `（${summary.warnings.length} 条警告）`;
+        msg += `；警告：${summary.warnings.slice(0, 3).join("；")}`;
       }
       notice.set(msg);
       await refreshStatus();
@@ -139,15 +152,7 @@ export function SyncDialog(props: { onClose: () => void; onSynced: () => void })
       onOpenChange={(e) => {
         if (!e.open) props.onClose();
       }}
-      style={{
-        width: 580,
-        margin: "auto",
-        backgroundColor: colors.panel,
-        borderWidth: 1,
-        borderColor: colors.border,
-        borderRadius: 12,
-        padding: 20,
-      }}
+      style={dialogStyle(580)}
       backdropStyle={{ backgroundColor: "rgba(0, 0, 0, 0.58)" }}
     >
       <View style={{ flexDirection: "column" }}>
@@ -179,9 +184,20 @@ export function SyncDialog(props: { onClose: () => void; onSynced: () => void })
             <Text style={{ color: colors.muted, fontSize: 11, marginBottom: 4, numberOfLines: 1 }}>
               WebDAV：{status()?.url}（{status()?.username || "无用户名"}）
             </Text>
-            <Text style={{ color: colors.muted, fontSize: 11, marginBottom: 4 }}>
-              Vault ID：{status()?.vaultId}
-            </Text>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginBottom: 4 }}>
+              <Text style={{ color: colors.muted, fontSize: 11, fontFamily: monoFont, flex: 1, numberOfLines: 1 }}>
+                Vault ID：{status()?.vaultId}
+              </Text>
+              <Button
+                testID="sync-copy-vault-id"
+                onPress={() => void copyVaultId()}
+                style={{ ...secondaryButtonStyle, height: 24, paddingLeft: 8, paddingRight: 8 }}
+              >
+                <Text style={{ color: vaultCopied() ? colors.green : colors.accent, fontSize: 10 }}>
+                  {vaultCopied() ? "已复制" : "复制"}
+                </Text>
+              </Button>
+            </View>
             <Text style={{ color: colors.muted, fontSize: 11, marginBottom: 4 }}>
               Device ID：{status()?.deviceId}
             </Text>

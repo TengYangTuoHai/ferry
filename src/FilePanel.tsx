@@ -6,7 +6,7 @@ import { Button, Dialog, Input } from "nsh/base";
 import { Ferry } from "ferry-native";
 import type { FileEntry, Listing } from "./model";
 import { errorText, formatSize, joinRemote, parentRemote } from "./model";
-import { colors, dangerButtonStyle, inputStyle, monoFont, secondaryButtonStyle } from "./theme";
+import { colors, dangerButtonStyle, dialogStyle, inputStyle, monoFont, secondaryButtonStyle } from "./theme";
 
 export type FileBackend = "sftp" | "ftp" | "local";
 
@@ -680,7 +680,7 @@ export function FilePanel(props: {
           onOpenChange={(e) => {
             if (!e.open) actionEntry.set(null);
           }}
-          style={{ width: 360, margin: "auto", backgroundColor: colors.panel, borderWidth: 1, borderColor: colors.border, borderRadius: 12, padding: 18 }}
+          style={dialogStyle(360, 18)}
           backdropStyle={{ backgroundColor: "rgba(0, 0, 0, 0.58)" }}
         >
           <View style={{ flexDirection: "column" }}>
@@ -765,7 +765,7 @@ export function FilePanel(props: {
           onOpenChange={(e) => {
             if (!e.open) permEntry.set(null);
           }}
-          style={{ width: 380, margin: "auto", backgroundColor: colors.panel, borderWidth: 1, borderColor: colors.border, borderRadius: 12, padding: 20 }}
+          style={dialogStyle(380)}
           backdropStyle={{ backgroundColor: "rgba(0, 0, 0, 0.58)" }}
         >
           <View style={{ flexDirection: "column" }}>
@@ -801,7 +801,7 @@ export function FilePanel(props: {
           onOpenChange={(e) => {
             if (!e.open) renameEntry.set(null);
           }}
-          style={{ width: 400, margin: "auto", backgroundColor: colors.panel, borderWidth: 1, borderColor: colors.border, borderRadius: 12, padding: 20 }}
+          style={dialogStyle(400)}
           backdropStyle={{ backgroundColor: "rgba(0, 0, 0, 0.58)" }}
         >
           <View style={{ flexDirection: "column" }}>
@@ -833,7 +833,7 @@ export function FilePanel(props: {
           onOpenChange={(e) => {
             if (!e.open) deleteEntry.set(null);
           }}
-          style={{ width: 400, margin: "auto", backgroundColor: colors.panel, borderWidth: 1, borderColor: colors.border, borderRadius: 12, padding: 20 }}
+          style={dialogStyle(400)}
           backdropStyle={{ backgroundColor: "rgba(0, 0, 0, 0.58)" }}
         >
           <View style={{ flexDirection: "column" }}>

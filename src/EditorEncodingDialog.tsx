@@ -1,6 +1,6 @@
 import { signal, Text, View } from "nsh";
 import { Button, Dialog } from "nsh/base";
-import { colors, secondaryButtonStyle } from "./theme";
+import { colors, dialogStyle, secondaryButtonStyle } from "./theme";
 
 export function EditorEncodingDialog(props: {
   encoding: string;
@@ -33,15 +33,7 @@ export function EditorEncodingDialog(props: {
       onOpenChange={(e) => {
         if (!e.open) props.onClose();
       }}
-      style={{
-        width: 420,
-        margin: "auto",
-        backgroundColor: colors.panel,
-        borderWidth: 1,
-        borderColor: colors.border,
-        borderRadius: 12,
-        padding: 20,
-      }}
+      style={dialogStyle(420)}
       backdropStyle={{ backgroundColor: "rgba(0, 0, 0, 0.58)" }}
     >
       <View style={{ flexDirection: "column" }}>
@@ -49,7 +41,7 @@ export function EditorEncodingDialog(props: {
           保存编码与换行
         </Text>
         <Text style={{ color: colors.muted, fontSize: 11, marginBottom: 6 }}>编码</Text>
-        <View style={{ flexDirection: "row", gap: 6, marginBottom: 12 }}>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, marginBottom: 12 }}>
           {chip("UTF-8", encoding() === "utf-8", () => encoding.set("utf-8"), "encoding-utf-8")}
           {chip("UTF-16 LE", encoding() === "utf-16le", () => encoding.set("utf-16le"), "encoding-utf-16le")}
           {chip("UTF-16 BE", encoding() === "utf-16be", () => encoding.set("utf-16be"), "encoding-utf-16be")}

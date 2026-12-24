@@ -242,4 +242,25 @@ mod tests {
         let bytes = [0x89, b'P', b'N', b'G', 0, 1, 2, 3];
         assert!(decode(&bytes).is_err());
     }
+
+    #[test]
+    fn roundtrips_empty_and_utf16be_bom_and_rejects_unencodable_gbk() {
+        let empty = decode(&[]).unwrap();
+        assert_eq!(empty.content, "");
+        assert_eq!(empty.encoding, "utf-8");
+        assert!(!empty.bom);
+        assert_eq!(empty.line_ending, "lf");
+
+        let mut be = vec![0xFE, 0xFF];
+        for unit in "Ferry\n渡船".encode_utf16() {
+            be.extend_from_slice(&unit.to_be_bytes());
+        }
+        let decoded = decode(&be).unwrap();
+        assert_eq!(decoded.encoding, "utf-16be");
+        assert!(decoded.bom);
+        assert_eq!(decoded.content, "Ferry\n渡船");
+        assert_eq!(encode(&decoded.content, "utf-16be", true, "lf").unwrap(), be);
+
+        assert!(encode("🚀", "gbk", false, "lf").is_err());
+    }
 }

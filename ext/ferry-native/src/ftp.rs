@@ -191,13 +191,10 @@ pub(crate) fn connect(secret: &HostSecret) -> Result<Client, String> {
     let mut client = if secret.protocol == "ftps" || secret.protocol == "ftpsi" {
         let mut roots = suppaftp::rustls::RootCertStore::empty();
         roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-        // Extra CA for private FTPS servers (or test CAs).
-        if let Ok(path) = std::env::var("FERRY_FTPS_CA_FILE") {
-            if let Ok(pem) = std::fs::read(&path) {
-                for cert in rustls_pemfile::certs(&mut &pem[..]).flatten() {
-                    let _ = roots.add(cert);
-                }
-            }
+        // Extra CA for private FTPS servers (app_settings `ftps_ca_file` or env `FERRY_FTPS_CA_FILE`).
+        let ca_path = configured_ftps_ca_file();
+        if let Some(path) = ca_path {
+            load_extra_ca(&mut roots, &path)?;
         }
         let config = suppaftp::rustls::ClientConfig::builder()
             .with_root_certificates(roots)
@@ -513,6 +510,43 @@ pub(crate) fn replace_remote(client: &mut Client, temp: &str, target: &str) -> R
     }
 }
 
+/// Resolves the optional custom CA file path from `app_settings` (`ftps_ca_file`)
+/// or the `FERRY_FTPS_CA_FILE` environment variable.
+fn configured_ftps_ca_file() -> Option<String> {
+    if let Ok(conn) = db::open_db() {
+        if let Ok(Some(path)) = db::get_setting(&conn, "ftps_ca_file") {
+            let trimmed = path.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_owned());
+            }
+        }
+    }
+    std::env::var("FERRY_FTPS_CA_FILE")
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+}
+
+/// Loads one or more PEM certificates from `path` into `roots`.
+pub(crate) fn load_extra_ca(
+    roots: &mut suppaftp::rustls::RootCertStore,
+    path: &str,
+) -> Result<usize, String> {
+    let pem = std::fs::read(path).map_err(|e| format!("读取 FTPS CA 证书失败 ({path}): {e}"))?;
+    let mut added = 0usize;
+    for cert in rustls_pemfile::certs(&mut &pem[..]) {
+        let cert = cert.map_err(|e| format!("解析 FTPS CA 证书失败 ({path}): {e}"))?;
+        roots
+            .add(cert)
+            .map_err(|e| format!("加载 FTPS CA 证书失败 ({path}): {e}"))?;
+        added += 1;
+    }
+    if added == 0 {
+        return Err(format!("FTPS CA 证书文件不包含有效的 PEM 证书 ({path})"));
+    }
+    Ok(added)
+}
+
 /// Changes permissions with `SITE CHMOD` (servers may not support it).
 pub async fn chmod(host_id: String, path: String, mode: u32) -> Result<(), String> {
     run_ftp(host_id, move |client| {
@@ -525,4 +559,21 @@ pub async fn chmod(host_id: String, path: String, mode: u32) -> Result<(), Strin
         .map_err(|e| format!("FTP CHMOD 失败（服务器可能不支持）: {e}"))
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn load_extra_ca_rejects_missing_and_empty_files() {
+        let mut roots = suppaftp::rustls::RootCertStore::empty();
+        assert!(load_extra_ca(&mut roots, "/nonexistent-ferry-ca.pem").is_err());
+
+        let path = std::env::temp_dir().join(format!("ferry-empty-ca-{}.pem", uuid::Uuid::new_v4()));
+        std::fs::write(&path, b"not a pem cert").unwrap();
+        let res = load_extra_ca(&mut roots, path.to_str().unwrap());
+        let _ = std::fs::remove_file(&path);
+        assert!(res.is_err());
+    }
 }

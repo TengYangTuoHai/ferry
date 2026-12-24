@@ -2,7 +2,7 @@ import { signal, Scroll, Text, View } from "nsh";
 import { Button, Dialog, Input } from "nsh/base";
 import { Ferry } from "ferry-native";
 import { errorText } from "./model";
-import { colors, inputStyle, monoFont, primaryButtonStyle, secondaryButtonStyle } from "./theme";
+import { colors, dialogStyle, inputStyle, monoFont, primaryButtonStyle, secondaryButtonStyle } from "./theme";
 
 interface PreviewHost {
   name: string;
@@ -89,16 +89,7 @@ export function SshImportDialog(props: { onClose: () => void; onImported: () => 
       onOpenChange={(e) => {
         if (!e.open) props.onClose();
       }}
-      style={{
-        width: 640,
-        margin: "auto",
-        backgroundColor: colors.panel,
-        borderWidth: 1,
-        borderColor: colors.border,
-        borderRadius: 12,
-        padding: 20,
-        flexDirection: "column",
-      }}
+      style={{ ...dialogStyle(640), flexDirection: "column" }}
       backdropStyle={{ backgroundColor: "rgba(0, 0, 0, 0.58)" }}
     >
       <View style={{ flexDirection: "column" }}>

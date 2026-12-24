@@ -3,7 +3,7 @@ import { Button, Dialog, Input } from "nsh/base";
 import { Ferry } from "ferry-native";
 import type { TransferJob } from "./model";
 import { errorText, formatSize, transferStatusLabel } from "./model";
-import { colors, dangerButtonStyle, inputStyle, monoFont, secondaryButtonStyle } from "./theme";
+import { colors, dangerButtonStyle, dialogStyle, inputStyle, monoFont, secondaryButtonStyle } from "./theme";
 
 function progressPercent(job: TransferJob): number {
   if (job.total > 0) return Math.min(100, Math.round((job.transferred / job.total) * 100));
@@ -199,14 +199,8 @@ export function TransferDock() {
             if (!e.open) open.set(false);
           }}
           style={{
-            width: 640,
-            margin: "auto",
+            ...dialogStyle(640, 18),
             maxHeight: 560,
-            backgroundColor: colors.panel,
-            borderWidth: 1,
-            borderColor: colors.border,
-            borderRadius: 12,
-            padding: 18,
             flexDirection: "column",
           }}
           backdropStyle={{ backgroundColor: "rgba(0, 0, 0, 0.58)" }}

@@ -3,7 +3,7 @@ import { pickSavePath } from "nsh/desktop";
 import { Button, Dialog, Input } from "nsh/base";
 import { Ferry } from "ferry-native";
 import { errorText } from "./model";
-import { colors, inputStyle, monoFont, primaryButtonStyle, secondaryButtonStyle } from "./theme";
+import { colors, dialogStyle, inputStyle, monoFont, primaryButtonStyle, secondaryButtonStyle } from "./theme";
 
 interface ExportResult {
   path: string;
@@ -135,16 +135,7 @@ export function VaultDialog(props: { onClose: () => void; onImported: () => void
       onOpenChange={(e) => {
         if (!e.open) props.onClose();
       }}
-      style={{
-        width: 580,
-        margin: "auto",
-        backgroundColor: colors.panel,
-        borderWidth: 1,
-        borderColor: colors.border,
-        borderRadius: 12,
-        padding: 20,
-        flexDirection: "column",
-      }}
+      style={{ ...dialogStyle(580), flexDirection: "column" }}
       backdropStyle={{ backgroundColor: "rgba(0, 0, 0, 0.58)" }}
     >
       <View style={{ flexDirection: "column" }}>

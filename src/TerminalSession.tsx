@@ -4,7 +4,7 @@ import { FerryTerminal, LocalSession, SshSession } from "ferry-native";
 import type { FerryTerminalRef } from "ferry-native";
 import type { Host, HostKeyInfo } from "./model";
 import { errorText, hostKeyFromError } from "./model";
-import { colors, inputStyle, secondaryButtonStyle } from "./theme";
+import { colors, dialogStyle, inputStyle, secondaryButtonStyle } from "./theme";
 
 export type ConnState = "connecting" | "connected" | "error" | "closed";
 
@@ -276,15 +276,7 @@ export function TerminalSessionView(props: {
               onOpenChange={(e) => {
                 if (!e.open) keyPrompt.set(null);
               }}
-              style={{
-                width: 500,
-                margin: "auto",
-                backgroundColor: colors.panel,
-                borderWidth: 1,
-                borderColor: "#7a3b46",
-                borderRadius: 12,
-                padding: 20,
-              }}
+              style={{ ...dialogStyle(500), borderColor: "#7a3b46" }}
               backdropStyle={{ backgroundColor: "rgba(0, 0, 0, 0.6)" }}
             >
               <View style={{ flexDirection: "column" }}>

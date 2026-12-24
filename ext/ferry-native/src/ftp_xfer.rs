@@ -106,11 +106,11 @@ pub fn upload(
             0
         };
         let temp = format!("{target}.ferry-part-{}", job_id.chars().take(8).collect::<String>());
-        let offset = ftp::file_info(&mut client, &temp)?
+        let part_len = ftp::file_info(&mut client, &temp)?
             .map(|(_, size)| size)
-            .unwrap_or(0)
-            .min(total);
-        if total > 0 && offset >= total {
+            .unwrap_or(0);
+        let (offset, complete) = crate::transfers::resume_offset(part_len, total);
+        if complete {
             replace_remote(&mut client, &temp, &target)?;
             progress(total, total);
             return Ok(Outcome::Done(total));
@@ -242,8 +242,9 @@ pub fn download(
             }
         }
         let temp = local_temp_path(&target, job_id);
-        let mut offset = fs::metadata(&temp).map(|m| m.len()).unwrap_or(0).min(total);
-        if total > 0 && offset >= total {
+        let part_len = fs::metadata(&temp).map(|m| m.len()).unwrap_or(0);
+        let (mut offset, complete) = crate::transfers::resume_offset(part_len, total);
+        if complete {
             replace_local(&temp, &target)?;
             progress(total, total);
             return Ok(Outcome::Done(total));

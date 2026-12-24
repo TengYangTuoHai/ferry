@@ -3,6 +3,8 @@
 日期：2026-12-22
 环境：macOS，nsh 0.10.1，Rust 1.100.1，本地临时 OpenSSH 10.6p1（127.0.0.1:22222）
 
+> **说明**：本文记录 Phase 0 首轮验证快照。部分早期限制（如 `nsh/base Terminal` 桥接、先删后 rename、单次 SFTP 连接、无 `known_hosts` 导入、无 `keyboard-interactive`、无多会话/分屏）已在后续迭代中解决，最新功能列表见 [README.md](../README.md)。
+
 ## 结论
 
 Phase 0 的核心链路已跑通，并有真实端到端验证：

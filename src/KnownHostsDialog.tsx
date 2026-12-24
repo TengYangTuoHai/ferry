@@ -1,8 +1,8 @@
-import { signal, Scroll, Text, View } from "nsh";
-import { Button, Dialog } from "nsh/base";
+import { Clipboard, computed, signal, Scroll, Text, View } from "nsh";
+import { Button, Dialog, Input } from "nsh/base";
 import { Ferry } from "ferry-native";
 import { errorText } from "./model";
-import { colors, dangerButtonStyle, monoFont, secondaryButtonStyle } from "./theme";
+import { colors, dangerButtonStyle, dialogStyle, inputStyle, monoFont, secondaryButtonStyle } from "./theme";
 
 export interface KnownHost {
   host: string;
@@ -29,10 +29,25 @@ export function KnownHostsDialog(props: { onClose: () => void }) {
   const busy = signal(false);
   const error = signal("");
   const armed = signal("");
+  const query = signal("");
+  const copied = signal("");
+
+  const filtered = computed(() => {
+    const q = query().trim().toLowerCase();
+    if (!q) return rows();
+    return rows().filter(
+      (r) =>
+        r.host.toLowerCase().includes(q) ||
+        String(r.port).includes(q) ||
+        r.keyType.toLowerCase().includes(q) ||
+        r.fingerprint.toLowerCase().includes(q),
+    );
+  });
 
   const load = async () => {
     loading.set(true);
     error.set("");
+    armed.set("");
     try {
       const raw = await Ferry.listKnownHosts();
       rows.set(JSON.parse(raw) as KnownHost[]);
@@ -43,6 +58,19 @@ export function KnownHostsDialog(props: { onClose: () => void }) {
     }
   };
   void load();
+
+  const copyFingerprint = async (item: KnownHost) => {
+    try {
+      await Clipboard.writeText(item.fingerprint);
+      const key = keyOf(item);
+      copied.set(key);
+      setTimeout(() => {
+        if (copied() === key) copied.set("");
+      }, 1800);
+    } catch (e) {
+      error.set(errorText(e));
+    }
+  };
 
   const remove = async (item: KnownHost) => {
     const key = keyOf(item);
@@ -71,14 +99,8 @@ export function KnownHostsDialog(props: { onClose: () => void }) {
         if (!e.open) props.onClose();
       }}
       style={{
-        width: 640,
-        margin: "auto",
+        ...dialogStyle(640),
         maxHeight: 620,
-        backgroundColor: colors.panel,
-        borderWidth: 1,
-        borderColor: colors.border,
-        borderRadius: 12,
-        padding: 20,
         flexDirection: "column",
       }}
       backdropStyle={{ backgroundColor: "rgba(0, 0, 0, 0.58)" }}
@@ -99,9 +121,23 @@ export function KnownHostsDialog(props: { onClose: () => void }) {
         <Text style={{ color: colors.muted, fontSize: 12, marginBottom: 10 }}>
           首次连接采用 TOFU 记录指纹；指纹变化时会阻断连接并询问。删除后，下次连接会重新记录该主机的密钥。
         </Text>
-        <Text style={{ color: colors.faint, fontSize: 11, marginBottom: 12 }}>
+        <Text style={{ color: colors.faint, fontSize: 11, marginBottom: 10 }}>
           删除仅影响本机记录，不会自动移除其他设备上的指纹。
         </Text>
+
+        <If when={rows().length > 0}>
+          <View style={{ marginBottom: 10 }}>
+            <Input
+              testID="known-hosts-search"
+              value={query()}
+              onChange={(e) => query.set(e.value)}
+              placeholder="筛选主机、端口、密钥类型或指纹…"
+              autoCapitalize="none"
+              autoCorrect={false}
+              style={{ ...inputStyle, height: 32, fontSize: 12 }}
+            />
+          </View>
+        </If>
 
         <If when={error()}>
           <Text
@@ -132,10 +168,16 @@ export function KnownHostsDialog(props: { onClose: () => void }) {
           </Text>
         </If>
 
-        <If when={rows().length > 0}>
-          <Scroll style={{ maxHeight: 380 }}>
+        <If when={rows().length > 0 && filtered().length === 0}>
+          <Text style={{ color: colors.faint, fontSize: 12, paddingTop: 12, paddingBottom: 12 }}>
+            没有匹配 “{query().trim()}” 的主机指纹。
+          </Text>
+        </If>
+
+        <If when={filtered().length > 0}>
+          <Scroll style={{ maxHeight: 340 }}>
             <View style={{ flexDirection: "column", gap: 8 }}>
-              <Each of={rows()} key={(item) => `${keyOf(item)}:${item.fingerprint}:${item.updatedAt}`}>
+              <Each of={filtered()} key={(item) => `${keyOf(item)}:${item.fingerprint}:${item.updatedAt}`}>
                 {(item) => {
                   const host = item();
                   const key = keyOf(host);
@@ -151,13 +193,22 @@ export function KnownHostsDialog(props: { onClose: () => void }) {
                         flexDirection: "column",
                       }}
                     >
-                      <View style={{ flexDirection: "row", alignItems: "center", marginBottom: 4 }}>
-                        <Text style={{ color: colors.text, fontSize: 13, fontWeight: "bold", flex: 1, numberOfLines: 1 }}>
+                      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6, marginBottom: 4 }}>
+                        <Text style={{ color: colors.text, fontSize: 13, fontWeight: "bold", flex: 1, minWidth: 140, numberOfLines: 1 }}>
                           {host.host}:{host.port}
                         </Text>
-                        <Text style={{ color: colors.faint, fontSize: 10, marginRight: 8 }}>
+                        <Text style={{ color: colors.faint, fontSize: 10 }}>
                           {host.keyType}
                         </Text>
+                        <Button
+                          testID={`known-host-copy-${key}`}
+                          onPress={() => void copyFingerprint(host)}
+                          style={{ ...secondaryButtonStyle, height: 26, paddingLeft: 8, paddingRight: 8 }}
+                        >
+                          <Text style={{ color: copied() === key ? colors.green : colors.accent, fontSize: 10 }}>
+                            {copied() === key ? "已复制" : "复制"}
+                          </Text>
+                        </Button>
                         <Button
                           testID={`known-host-delete-${key}`}
                           disabled={busy()}

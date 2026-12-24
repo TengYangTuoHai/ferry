@@ -144,13 +144,9 @@ pub fn upload(
         };
 
         let temp = format!("{target}.ferry-part-{temp_suffix}");
-        let mut offset = sftp
-            .metadata(&temp)
-            .await
-            .map(|m| m.len())
-            .unwrap_or(0)
-            .min(total);
-        if total > 0 && offset >= total {
+        let part_len = sftp.metadata(&temp).await.map(|m| m.len()).unwrap_or(0);
+        let (mut offset, complete) = crate::transfers::resume_offset(part_len, total);
+        if complete {
             replace_remote(&sftp, &temp, &target).await?;
             progress(total, total);
             return Ok(Outcome::Done(total));
@@ -253,8 +249,9 @@ pub fn download(
             }
         }
         let temp = local_temp_path(&target, &temp_suffix);
-        let mut offset = std::fs::metadata(&temp).map(|m| m.len()).unwrap_or(0).min(total);
-        if total > 0 && offset >= total {
+        let part_len = std::fs::metadata(&temp).map(|m| m.len()).unwrap_or(0);
+        let (mut offset, complete) = crate::transfers::resume_offset(part_len, total);
+        if complete {
             replace_local(&temp, &target)?;
             progress(total, total);
             return Ok(Outcome::Done(total));
@@ -280,7 +277,9 @@ pub fn download(
         let mut buffer = vec![0u8; CHUNK];
         loop {
             if let Some(reason) = control.stop_reason() {
-                let _ = std::fs::remove_file(&temp);
+                if reason == "CANCELLED" {
+                    let _ = std::fs::remove_file(&temp);
+                }
                 return Err(reason.to_owned());
             }
             let read = remote_file

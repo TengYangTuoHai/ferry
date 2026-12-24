@@ -1,7 +1,10 @@
-import { signal, Text, View } from "nsh";
+import { cleanup, signal, Text, View } from "nsh";
 import { Button, Dialog, Input } from "nsh/base";
 import { Ferry } from "ferry-native";
-import { colors, inputStyle, primaryButtonStyle, secondaryButtonStyle } from "./theme";
+import { colors, dialogStyle, inputStyle, primaryButtonStyle, secondaryButtonStyle } from "./theme";
+
+/** Matches the backend keyboard-interactive timeout in `ssh.rs` (300 s). */
+const AUTH_TIMEOUT_SECS = 300;
 
 export interface AuthPrompt {
   prompt: string;
@@ -18,18 +21,38 @@ export interface AuthPromptRequest {
 export function AuthPromptDialog(props: { request: AuthPromptRequest; onDone: () => void }) {
   const answers = props.request.prompts.map(() => signal(""));
   const busy = signal(false);
+  const remaining = signal(AUTH_TIMEOUT_SECS);
+  let finished = false;
+
+  const done = () => {
+    if (finished) return;
+    finished = true;
+    props.onDone();
+  };
 
   const submit = () => {
-    if (busy()) return;
+    if (busy() || finished) return;
     busy.set(true);
     Ferry.respondAuth(props.request.id, JSON.stringify(answers.map((a) => a())));
-    props.onDone();
+    done();
   };
 
   const cancel = () => {
+    if (finished) return;
     Ferry.cancelAuth(props.request.id);
-    props.onDone();
+    done();
   };
+
+  const timer = setInterval(() => {
+    const next = remaining() - 1;
+    if (next <= 0) {
+      clearInterval(timer);
+      cancel();
+    } else {
+      remaining.set(next);
+    }
+  }, 1000);
+  cleanup(() => clearInterval(timer));
 
   return (
     <Dialog
@@ -37,15 +60,7 @@ export function AuthPromptDialog(props: { request: AuthPromptRequest; onDone: ()
       onOpenChange={(e) => {
         if (!e.open) cancel();
       }}
-      style={{
-        width: 460,
-        margin: "auto",
-        backgroundColor: colors.panel,
-        borderWidth: 1,
-        borderColor: colors.border,
-        borderRadius: 12,
-        padding: 20,
-      }}
+      style={dialogStyle(460)}
       backdropStyle={{ backgroundColor: "rgba(0, 0, 0, 0.58)" }}
     >
       <View style={{ flexDirection: "column" }}>
@@ -84,7 +99,10 @@ export function AuthPromptDialog(props: { request: AuthPromptRequest; onDone: ()
           }}
         </Each>
 
-        <View style={{ flexDirection: "row", gap: 8, justifyContent: "flex-end", marginTop: 6 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8, marginTop: 6 }}>
+          <Text style={{ color: colors.faint, fontSize: 10, flex: 1 }}>
+            剩余 {Math.floor(remaining() / 60)}:{String(remaining() % 60).padStart(2, "0")} 超时自动取消
+          </Text>
           <Button testID="auth-cancel" onPress={cancel} style={secondaryButtonStyle}>
             <Text style={{ color: colors.text, fontSize: 12 }}>取消</Text>
           </Button>

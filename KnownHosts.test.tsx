@@ -21,6 +21,13 @@ test("lists and forgets trusted host keys", async () => {
   await app.waitFor("id:known-host-test-import-alpha-22", { timeout: 8000 });
   expect(app.texts().join("\n")).toContain("SHA256:");
 
+  // Filter narrows the list to the matching host and clears cleanly.
+  await app.type("id:known-hosts-search", "jump");
+  await app.waitUntil(() => !app.shows("id:known-host-test-import-alpha-22"), { timeout: 3000 });
+  expect(app.shows("id:known-host-test-import-jump-2223")).toBe(true);
+  await app.clear("id:known-hosts-search");
+  await app.waitFor("id:known-host-test-import-alpha-22", { timeout: 3000 });
+
   for (const [host, port] of [
     ["test-import-alpha", 22],
     ["test-import-jump", 2223],

@@ -81,3 +81,17 @@ export const dangerButtonStyle = {
   color: colors.danger,
   borderColor: "#54313a",
 };
+
+/** Responsive dialog box style that shrinks gracefully on narrow/mobile screens. */
+export function dialogStyle(maxWidth: number, padding = 20) {
+  return {
+    width: "92%" as const,
+    maxWidth,
+    margin: "auto" as const,
+    backgroundColor: colors.panel,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 12,
+    padding,
+  };
+}

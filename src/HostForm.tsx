@@ -4,7 +4,7 @@ import { Button, Dialog, Input } from "nsh/base";
 import { Ferry } from "ferry-native";
 import type { Host } from "./model";
 import { errorText } from "./model";
-import { colors, dangerButtonStyle, inputStyle, labelStyle, primaryButtonStyle, secondaryButtonStyle } from "./theme";
+import { colors, dangerButtonStyle, dialogStyle, inputStyle, labelStyle, primaryButtonStyle, secondaryButtonStyle } from "./theme";
 
 function Field(props: { label: string; testID?: string; children: any; hint?: string }) {
   return (
@@ -160,15 +160,7 @@ export function HostForm(props: {
       onOpenChange={(e) => {
         if (!e.open) props.onClose();
       }}
-      style={{
-        width: 460,
-        margin: "auto",
-        backgroundColor: colors.panel,
-        borderWidth: 1,
-        borderColor: colors.border,
-        borderRadius: 12,
-        padding: 20,
-      }}
+      style={dialogStyle(460)}
       backdropStyle={{ backgroundColor: "rgba(0, 0, 0, 0.58)" }}
     >
       <View style={{ flexDirection: "column" }}>
@@ -182,13 +174,13 @@ export function HostForm(props: {
         <Scroll style={{ maxHeight: 540, flexShrink: 1 }}>
         <View style={{ flexDirection: "column", marginBottom: 12 }}>
           <Text style={labelStyle}>协议</Text>
-          <View style={{ flexDirection: "row", gap: 8 }}>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
             <Button
               testID="proto-ssh"
               onPress={() => {
                 const wasFtp = protocol() !== "ssh";
                 protocol.set("ssh");
-                if (wasFtp && port() === "21") port.set("22");
+                if (wasFtp && (port() === "21" || port() === "990")) port.set("22");
               }}
               style={
                 protocol() === "ssh"
@@ -203,7 +195,7 @@ export function HostForm(props: {
               onPress={() => {
                 protocol.set("ftp");
                 authMethod.set("password");
-                if (port() === "22") port.set("21");
+                if (port() === "22" || port() === "990") port.set("21");
               }}
               style={
                 protocol() === "ftp"

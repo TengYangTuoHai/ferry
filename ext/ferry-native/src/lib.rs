@@ -141,10 +141,14 @@ impl Ferry {
         .map_err(|e| format!("后台任务失败: {e}"))?
     }
 
-    /// Deletes a host by id.
+    /// Deletes a host by id and stops any running port forwards attached to it.
     pub async fn delete_host(id: String) -> Result<(), String> {
         blocking(move || {
             let conn = db::open_db()?;
+            let forwards = db::list_port_forwards(&conn, &id).unwrap_or_default();
+            for pf in forwards {
+                blocked_tunnel_stop(&pf.id);
+            }
             db::delete_host(&conn, &id)?;
             sftp::invalidate(&id);
             ssh::invalidate_shared(&id);
@@ -247,12 +251,18 @@ impl Ferry {
     }
 
     /// Creates or updates a port forward from JSON and returns the saved row.
+    /// Editing an existing forward stops its running tunnel so stale config
+    /// cannot keep listening.
     pub async fn save_port_forward(forward_json: String) -> Result<String, String> {
         blocking(move || {
             let input: db::PortForwardInput =
                 serde_json::from_str(&forward_json).map_err(|e| format!("转发配置格式错误: {e}"))?;
             let conn = db::open_db()?;
+            let editing_id = input.id.clone().filter(|s| !s.trim().is_empty());
             let saved = db::save_port_forward(&conn, input)?;
+            if let Some(id) = editing_id {
+                blocked_tunnel_stop(&id);
+            }
             serde_json::to_string(&saved).map_err(|e| e.to_string())
         })
         .await

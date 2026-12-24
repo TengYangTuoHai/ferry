@@ -1165,9 +1165,31 @@ fn run_job(job: &Job, data: Option<Arc<Vec<u8>>>) -> Result<RunOutcome, String> 
     })
 }
 
+/// Decides whether a partial temp file can be safely resumed against `total`.
+/// Returns `(offset, already_complete)`. Oversized temp files (source shrunk
+/// while paused) are never treated as complete and restart from 0.
+pub(crate) fn resume_offset(part_len: u64, total: u64) -> (u64, bool) {
+    if part_len == 0 || total == 0 || part_len > total {
+        (0, false)
+    } else if part_len == total {
+        (total, true)
+    } else {
+        (part_len, false)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resume_offset_rejects_oversized_and_unknown_totals() {
+        assert_eq!(resume_offset(0, 100), (0, false));
+        assert_eq!(resume_offset(40, 100), (40, false));
+        assert_eq!(resume_offset(100, 100), (100, true));
+        assert_eq!(resume_offset(120, 100), (0, false));
+        assert_eq!(resume_offset(40, 0), (0, false));
+    }
 
     #[test]
     fn download_relative_paths_are_validated() {

@@ -3,7 +3,15 @@ import { Button, Dialog, Input } from "nsh/base";
 import { Ferry } from "ferry-native";
 import type { Host, PortForward } from "./model";
 import { errorText } from "./model";
-import { colors, dangerButtonStyle, inputStyle, labelStyle, primaryButtonStyle, secondaryButtonStyle } from "./theme";
+import { colors, dangerButtonStyle, dialogStyle, inputStyle, labelStyle, monoFont, primaryButtonStyle, secondaryButtonStyle } from "./theme";
+
+function parseStrictPort(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const n = Number.parseInt(trimmed, 10);
+  if (!Number.isFinite(n) || n < 1 || n > 65535) return null;
+  return n;
+}
 
 export function PortForwardDialog(props: { host: Host; onClose: () => void }) {
   const host = props.host;
@@ -14,6 +22,7 @@ export function PortForwardDialog(props: { host: Host; onClose: () => void }) {
   const notice = signal("");
   const busy = signal(false);
   const editingId = signal<string | null>(null);
+  const deleteArmed = signal<string | null>(null);
   const kind = signal<"local" | "remote" | "dynamic">("local");
   const bindHost = signal("127.0.0.1");
   const bindPort = signal("");
@@ -79,23 +88,27 @@ export function PortForwardDialog(props: { host: Host; onClose: () => void }) {
     if (busy()) return;
     error.set("");
     notice.set("");
-    const bp = Number.parseInt(bindPort(), 10);
-    if (!Number.isFinite(bp) || bp < 1 || bp > 65535) {
-      error.set("监听端口必须在 1–65535 之间");
+    const bp = parseStrictPort(bindPort());
+    if (bp === null) {
+      error.set("监听端口必须是 1–65535 的整数");
       return;
     }
     const k = kind();
+    let tp: number | null = null;
     if (k !== "dynamic") {
       if (!targetHost().trim()) {
         error.set("目标主机不能为空");
         return;
       }
-      const tp = Number.parseInt(targetPort(), 10);
-      if (!Number.isFinite(tp) || tp < 1 || tp > 65535) {
-        error.set("目标端口必须在 1–65535 之间");
+      tp = parseStrictPort(targetPort());
+      if (tp === null) {
+        error.set("目标端口必须是 1–65535 的整数");
         return;
       }
     }
+    const prevId = editingId();
+    const wasRunning =
+      prevId !== null && (statuses()[prevId] === "running" || statuses()[prevId] === "starting");
     busy.set(true);
     try {
       const payload: Record<string, unknown> = {
@@ -105,13 +118,17 @@ export function PortForwardDialog(props: { host: Host; onClose: () => void }) {
         bindPort: bp,
         autoStart: false,
       };
-      if (editingId()) payload.id = editingId();
-      if (k !== "dynamic") {
+      if (prevId) payload.id = prevId;
+      if (k !== "dynamic" && tp !== null) {
         payload.targetHost = targetHost().trim();
-        payload.targetPort = Number.parseInt(targetPort(), 10);
+        payload.targetPort = tp;
       }
       await Ferry.savePortForward(JSON.stringify(payload));
       resetForm();
+      deleteArmed.set(null);
+      if (wasRunning) {
+        notice.set("已保存修改并停止原转发，请按需重新启动");
+      }
       await load();
     } catch (e) {
       error.set(errorText(e));
@@ -149,10 +166,15 @@ export function PortForwardDialog(props: { host: Host; onClose: () => void }) {
   };
 
   const remove = async (f: PortForward) => {
+    if (deleteArmed() !== f.id) {
+      deleteArmed.set(f.id);
+      return;
+    }
     error.set("");
     busy.set(true);
     try {
       await Ferry.deletePortForward(f.id);
+      deleteArmed.set(null);
       if (editingId() === f.id) resetForm();
       await load();
     } catch (e) {
@@ -185,15 +207,7 @@ export function PortForwardDialog(props: { host: Host; onClose: () => void }) {
       onOpenChange={(e) => {
         if (!e.open) props.onClose();
       }}
-      style={{
-        width: 620,
-        margin: "auto",
-        backgroundColor: colors.panel,
-        borderWidth: 1,
-        borderColor: colors.border,
-        borderRadius: 12,
-        padding: 20,
-      }}
+      style={dialogStyle(620)}
       backdropStyle={{ backgroundColor: "rgba(0, 0, 0, 0.58)" }}
     >
       <View style={{ flexDirection: "column" }}>
@@ -232,9 +246,9 @@ export function PortForwardDialog(props: { host: Host; onClose: () => void }) {
               const st = () => statuses()[f.id] ?? "stopped";
               const running = () => st() === "running" || st() === "starting";
               return (
-                <View style={{ flexDirection: "row", alignItems: "center", paddingTop: 6, paddingBottom: 6, borderBottomWidth: 1, borderBottomColor: colors.borderSoft, gap: 8 }}>
-                  <View style={{ flex: 1, flexDirection: "column" }}>
-                    <Text style={{ color: colors.text, fontSize: 12, fontFamily: "monospace" }}>{describe(f)}</Text>
+                <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", paddingTop: 6, paddingBottom: 6, borderBottomWidth: 1, borderBottomColor: colors.borderSoft, gap: 8 }}>
+                  <View style={{ flex: 1, minWidth: 180, flexDirection: "column" }}>
+                    <Text style={{ color: colors.text, fontSize: 12, fontFamily: monoFont }}>{describe(f)}</Text>
                     <Text style={{ color: statusColor(st()), fontSize: 10, marginTop: 2 }}>{st()}</Text>
                   </View>
                   <Button testID={`pf-edit-${f.id}`} onPress={() => editForward(f)} style={{ ...secondaryButtonStyle, height: 26 }}>
@@ -251,7 +265,9 @@ export function PortForwardDialog(props: { host: Host; onClose: () => void }) {
                     </Button>
                   </If>
                   <Button testID={`pf-delete-${f.id}`} disabled={busy()} onPress={() => void remove(f)} style={{ ...dangerButtonStyle, height: 26 }}>
-                    <Text style={{ color: colors.danger, fontSize: 11 }}>删除</Text>
+                    <Text style={{ color: colors.danger, fontSize: 11 }}>
+                      {deleteArmed() === f.id ? "确认删除" : "删除"}
+                    </Text>
                   </Button>
                 </View>
               );
@@ -264,7 +280,7 @@ export function PortForwardDialog(props: { host: Host; onClose: () => void }) {
           <Text style={{ color: colors.text, fontSize: 12, fontWeight: "bold", marginBottom: 8 }}>
             {editingId() ? "编辑转发" : "新增转发"}
           </Text>
-          <View style={{ flexDirection: "row", gap: 6, marginBottom: 10 }}>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, marginBottom: 10 }}>
             <Button testID="pf-kind-local" onPress={() => kind.set("local")} style={{ ...secondaryButtonStyle, height: 28, borderColor: kind() === "local" ? colors.accent : colors.border }}>
               <Text style={{ color: kind() === "local" ? colors.accent : colors.text, fontSize: 11 }}>本地 -L</Text>
             </Button>
@@ -297,7 +313,12 @@ export function PortForwardDialog(props: { host: Host; onClose: () => void }) {
               </View>
             </View>
           </If>
-          <View style={{ flexDirection: "row", gap: 8, marginTop: 12 }}>
+          <If when={editingId() && (statuses()[editingId()!] === "running" || statuses()[editingId()!] === "starting")}>
+            <Text style={{ color: colors.amber, fontSize: 11, marginTop: 8 }}>
+              此转发正在运行；保存修改后会先停止原隧道，请按需重新启动。
+            </Text>
+          </If>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 12 }}>
             <Button testID="pf-save" disabled={busy()} onPress={() => void save()} style={{ ...primaryButtonStyle, height: 30, paddingLeft: 12, paddingRight: 12 }}>
               <Text style={{ color: "#fff", fontSize: 12, fontWeight: "bold" }}>{editingId() ? "保存修改" : "保存转发"}</Text>
             </Button>
